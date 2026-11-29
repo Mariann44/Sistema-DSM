@@ -1,4 +1,25 @@
 #!/bin/sh
+# =================================================
+#
+# Instituto Tecnologico de Costa Rica
+#
+# Campus Central Tecnologico Cartago
+#
+# Escuela de Ingenieria en Computacion
+#
+# IC-6600 Principios de Sistemas Operativos
+#
+# Prof. Ing. Esteban Arias Méndez, M.Sc.
+#
+# Proyecto #1 DSM
+#
+# Sebastián Guillén Guzmán: 2022123818
+# Valeria Mariann Marín Barquero: 2023396060
+#
+# II Semestre 30/11/26
+#
+# =================================================
+
 # Prueba de locks: N nodos incrementan un contador compartido ITER veces cada uno con
 # dsm_lock/dsm_unlock; el nodo 0 verifica que el total sea N x ITER.
 N=${1:-3}; ITER=${2:-300}; CONF=${3:-conf/dsm_local.conf}; D=$(mktemp -d)

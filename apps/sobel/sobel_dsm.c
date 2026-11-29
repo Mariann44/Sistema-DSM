@@ -1,28 +1,51 @@
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
 /* sobel_dsm.c: filtro Sobel sobre un video completo guardado en la memoria DSM.
  *
  * Origen: DanyEle/Sobel_Filter, Native_Sobel (Daniele Gadler), con partes de petermlm/SobelFilter.
  * Las funciones del filtro (rgb_to_gray, itConv, contour en image_operations.c) se usan sin
- * modificar. sobel_serial.c es la versión de referencia sin DSM.
+ * modificar. sobel_serial.c es la version de referencia sin DSM.
  *
  * Cambios respecto al original:
  *   - En lugar de una imagen, la entrada es un video RGB crudo (rgb24, cuadros seguidos), que
  *     produce ffmpeg (tools/video_to_rgb.sh).
  *   - El nodo 0 carga el archivo COMPLETO en memoria DSM reservada con dsm_alloc. La lectura se
- *     hace con fread a un búfer local y memcpy a la memoria DSM, porque un read() o fread() directo
- *     sobre una página ausente no genera SIGSEGV sino EFAULT. Así el video queda repartido en los
+ *     hace con fread a un bufer local y memcpy a la memoria DSM, porque un read() o fread() directo
+ *     sobre una pagina ausente no genera SIGSEGV sino EFAULT. Asi el video queda repartido en los
  *     slices de los nodos (el caso de "almacenar un archivo grande en memoria distribuida").
- *   - El resultado también vive en memoria DSM. Cada cuadro (de entrada y de salida) empieza en una
- *     página nueva, de modo que dos nodos nunca escriben en la misma página.
+ *   - El resultado tambien vive en memoria DSM. Cada cuadro (de entrada y de salida) empieza en una
+ *     pagina nueva, de modo que dos nodos nunca escriben en la misma pagina.
  *   - Los cuadros se reparten entre los nodos y, dentro de cada nodo, entre T pthreads.
  *   - Las fases se separan con dsm_barrier.
- *   - El nodo 0 vuelve a calcular algunos cuadros y los compara con lo que produjeron los demás
+ *   - El nodo 0 vuelve a calcular algunos cuadros y los compara con lo que produjeron los demas
  *     nodos, calcula un checksum FNV-1a de toda la salida (el mismo que imprime sobel_serial) y,
  *     con -o, escribe la salida en escala de grises cruda.
  *
  * Uso: sobel_dsm <dsm.conf> <nodos> <entrada.rgb> <ancho> <alto> [-t hilos] [-o salida.gray]
  *                [-f max_cuadros] [-v cuadros_a_verificar]
  *   -t  worker threads por nodo (4 por defecto)
- *   -o  archivo de salida (escala de grises, 1 byte por píxel); tools/gray_to_video.sh lo pasa a mp4
+ *   -o  archivo de salida (escala de grises, 1 byte por pixel); tools/gray_to_video.sh lo pasa a mp4
  *   -f  procesar solo los primeros max_cuadros cuadros
  *   -v  cuadros que el nodo 0 recalcula para verificar (8 por defecto; 0 = todos) */
 #include <stdio.h>
@@ -38,11 +61,11 @@
 #define MAXN 64
 #define MAXT 64
 
-/* Vive en la página raíz. */
+/* Vive en la pagina raiz. */
 typedef struct {
     dsm_barrier_t bar;
     uint64_t rgb, out;                 /* video de entrada y de salida, publicados por el nodo 0 */
-    uint64_t rgb_stride, out_stride;   /* bytes por cuadro, rellenados a página */
+    uint64_t rgb_stride, out_stride;   /* bytes por cuadro, rellenados a pagina */
     uint32_t width, height, frames, pad;
     double t_load, t_write;
     double t_proc[MAXN];
@@ -78,7 +101,7 @@ static uint64_t fnv1a(uint64_t h, const byte *p, size_t n) {
 }
 
 /* Pasos del main.c original para un cuadro. Lee el cuadro RGB directamente de la memoria DSM;
- * las funciones originales reservan sus búferes con malloc (memoria local del nodo). */
+ * las funciones originales reservan sus buferes con malloc (memoria local del nodo). */
 static byte *sobel_frame(uint32_t f) {
     int w = R->width, rgb_size = w * R->height * 3;
     byte *rgb = (byte *)(uintptr_t)(R->rgb + f * R->rgb_stride), *gray, *gh, *gv, *res;
@@ -90,6 +113,8 @@ static byte *sobel_frame(uint32_t f) {
     return res;
 }
 
+/* Hilo de trabajo: procesa sus cuadros leyendo la entrada desde la memoria DSM y escribe el
+ * resultado en la salida, que tambien esta en memoria DSM y la lee despues el nodo 0. */
 static void *worker(void *arg) {
     work_t *w = arg;
     size_t gray_size = (size_t)R->width * R->height;
@@ -104,7 +129,8 @@ static void *worker(void *arg) {
 
 static size_t pad(size_t n, size_t ps) { return (n + ps - 1) / ps * ps; }
 
-/* Nodo 0: lee el archivo cuadro por cuadro y lo copia a la memoria DSM. */
+/* Nodo 0: carga el video cuadro por cuadro, con fread a un buffer local y memcpy a la memoria DSM.
+ * El memcpy si pasa por el manejador de fallos; un fread directo fallaria con EFAULT. */
 static int load_video(const char *path, uint32_t frames) {
     FILE *f = fopen(path, "rb");
     if (!f) { perror(path); return -1; }
@@ -118,8 +144,8 @@ static int load_video(const char *path, uint32_t frames) {
     return 0;
 }
 
-/* Nodo 0: escribe la salida y calcula el checksum. fwrite tampoco puede leer de una página
- * ausente, así que cada cuadro se copia primero a un búfer local. */
+/* Nodo 0: escribe la salida y calcula el checksum. fwrite tampoco puede leer de una pagina
+ * ausente, asi que cada cuadro se copia primero a un bufer local. */
 static uint64_t write_output(const char *path) {
     size_t gray_size = (size_t)R->width * R->height;
     byte *buf = malloc(gray_size);
@@ -136,7 +162,7 @@ static uint64_t write_output(const char *path) {
     return h;
 }
 
-/* Nodo 0: recalcula cuadros (primero, último y otros repartidos) y los compara con la salida. */
+/* Nodo 0: recalcula cuadros (primero, ultimo y otros repartidos) y los compara con la salida. */
 static int verify(uint32_t count) {
     uint32_t n = R->frames, k = (count == 0 || count > n) ? n : count, bad = 0;
     size_t gray_size = (size_t)R->width * R->height;
@@ -223,7 +249,7 @@ int main(int argc, char **argv) {
     barrier(me);                                   /* 2: todos los cuadros procesados */
     double wall = now() - t0;
 
-    /* ---- 3. verificación y salida en el nodo 0 ---- */
+    /* ---- 3. verificacion y salida en el nodo 0 ---- */
     int ok = 1;
     if (me == 0) {
         uint32_t total = 0;

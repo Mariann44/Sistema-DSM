@@ -1,14 +1,35 @@
 #!/bin/sh
-# Pruebas en dos máquinas simuladas (ver tests/netns_setup.sh, que hay que correr antes).
+# =================================================
+#
+# Instituto Tecnologico de Costa Rica
+#
+# Campus Central Tecnologico Cartago
+#
+# Escuela de Ingenieria en Computacion
+#
+# IC-6600 Principios de Sistemas Operativos
+#
+# Prof. Ing. Esteban Arias Méndez, M.Sc.
+#
+# Proyecto #1 DSM
+#
+# Sebastián Guillén Guzmán: 2022123818
+# Valeria Mariann Marín Barquero: 2023396060
+#
+# II Semestre 30/11/26
+#
+# =================================================
+
+# Pruebas en dos maquinas simuladas (ver tests/netns_setup.sh, que hay que correr antes).
 # Los nodos se reparten alternando entre hostA y hostB; el primero (fundador) va en hostA.
-# Uso: sudo tests/run_twohost.sh            (desde la raíz del repositorio, después de make)
+# Uso: sudo tests/run_twohost.sh            (desde la raiz del repositorio, despues de make)
 A="nsenter --net=/var/run/netns/hostA"; B="nsenter --net=/var/run/netns/hostB"
 [ -e /var/run/netns/hostA ] || { echo "falta correr: sudo tests/netns_setup.sh"; exit 1; }
 D=$(mktemp -d); FAILS=0
 sed 's/^NODE=127.0.0.1$/NODE=10.10.0.1\nNODE=10.10.0.2/' conf/dsm_local.conf > "$D/two.conf"
 sed 's/^NODE=127.0.0.1$/NODE=10.10.0.1\nNODE=10.10.0.2/' conf/dsm_cache.conf > "$D/two_cache.conf"
 
-# run <nombre> <nodos> <patrón de éxito en n0> <comando...>   (el comando recibe "conf nodos" al inicio)
+# run <nombre> <nodos> <patron de exito en n0> <comando...>   (el comando recibe "conf nodos" al inicio)
 run() {
   name=$1; n=$2; ok=$3; shift 3; i=0; PIDS=""
   while [ $i -lt $n ]; do

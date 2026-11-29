@@ -1,9 +1,32 @@
-/* tools/dsmctl.c - herramienta de línea de comandos para consultar un nodo DSM.
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
+/* tools/dsmctl.c - herramienta de linea de comandos para consultar un nodo DSM.
  * Uso:
  *   dsmctl [-c dsm.conf] <ip> <slot> <comando> [argumento]
  *   dsmctl <ip> <slot> <dsm.conf> <comando> [argumento]
  *
- * El archivo de configuración solo se usa para leer PORT_BASE (el puerto de control es
+ * El archivo de configuracion solo se usa para leer PORT_BASE (el puerto de control es
  * PORT_BASE + 4 * slot + 2). Si no se indica, se usa la variable DSM_CONF, luego
  * conf/dsm_local.conf o dsm.conf del directorio actual y, si no hay ninguno, 27100.
  *
@@ -27,6 +50,7 @@
 
 #define DEFAULT_PORT_BASE 27100
 
+/* Solo interesa PORT_BASE: con eso y el slot se calcula el puerto de control del nodo. */
 static int parse_port_base_from_conf(const char *path) {
     FILE *f = fopen(path, "r");
     if (!f) return DEFAULT_PORT_BASE;
@@ -77,7 +101,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* PORT_BASE: del archivo indicado (-c, posicional o DSM_CONF) o de los archivos por omisión */
+    /* PORT_BASE: del archivo indicado (-c, posicional o DSM_CONF) o de los archivos por omision */
     int port_base = DEFAULT_PORT_BASE;
     if (conf) {
         port_base = parse_port_base_from_conf(conf);
@@ -89,7 +113,7 @@ int main(int argc, char **argv) {
 
     int ctl_port = port_base + 4 * slot + 2;
 
-    /* Resolver dirección */
+    /* Resolver direccion */
     struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM };
     struct addrinfo *res = NULL;
     char port_str[16];
@@ -135,7 +159,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* Leer respuesta hasta EOF o línea vacía final */
+    /* Leer respuesta hasta EOF o linea vacia final */
     FILE *fp = fdopen(fd, "r");
     if (!fp) {
         perror("fdopen");
@@ -145,7 +169,7 @@ int main(int argc, char **argv) {
 
     char line[1024];
     while (fgets(line, sizeof line, fp)) {
-        /* Si encontramos la línea vacía de cierre de respuesta, imprimimos y terminamos */
+        /* Si encontramos la linea vacia de cierre de respuesta, imprimimos y terminamos */
         if (strcmp(line, "\n") == 0 || strcmp(line, "\r\n") == 0) {
             break;
         }

@@ -1,15 +1,38 @@
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
 /* gemm_dsm.c: PolyBench/C gemm (C := alpha*A*B + beta*C) adaptado al API del DSM.
  *
  * Origen: PolyBench/C 4.2.1, linear-algebra/blas/gemm/gemm.c (ver LICENSE.txt en esta carpeta).
- * La versión original, sin cambios, está en gemm_serial.c y sirve como referencia.
+ * La version original, sin cambios, esta en gemm_serial.c y sirve como referencia.
  *
  * Cambios respecto al original:
  *   - Las matrices A, B y C se reservan con dsm_alloc (no malloc) y el nodo 0 publica los
- *     punteros en la página raíz (dsm_root). El puntero vale lo mismo en todos los nodos.
- *   - Cada fila se rellena hasta un múltiplo del tamaño de página, de modo que el bloque de filas
- *     de cada nodo ocupa páginas completas y dos nodos nunca escriben en la misma página.
+ *     punteros en la pagina raiz (dsm_root). El puntero vale lo mismo en todos los nodos.
+ *   - Cada fila se rellena hasta un multiplo del tamano de pagina, de modo que el bloque de filas
+ *     de cada nodo ocupa paginas completas y dos nodos nunca escriben en la misma pagina.
  *   - Las filas de C (y de A) se reparten entre los nodos; dentro de cada nodo se reparten entre
- *     T pthreads (worker threads). La inicialización también se reparte igual.
+ *     T pthreads (worker threads). La inicializacion tambien se reparte igual.
  *   - Las fases se separan con dsm_barrier.
  *   - El nodo 0 verifica el resultado recalculando una muestra de elementos de C desde A y B, con
  *     el mismo orden de operaciones que el kernel original, y calcula un checksum de toda C.
@@ -17,7 +40,7 @@
  *     (POLYBENCH_DUMP_ARRAYS), para compararlo con gemm_serial usando diff.
  *
  * Uso: gemm_dsm <dsm.conf> <nodos> [-t hilos] [-n ni nj nk] [-d archivo] [-s muestras]
- *   nodos  cantidad de nodos que deben participar (uno por terminal o por máquina)
+ *   nodos  cantidad de nodos que deben participar (uno por terminal o por maquina)
  *   -t     worker threads por nodo (4 por defecto)
  *   -n     dimensiones; por defecto las del dataset de gemm.h (LARGE: 1000 1100 1200)
  *   -d     archivo donde el nodo 0 vuelca C (formato PolyBench)
@@ -35,12 +58,12 @@
 #define MAXN       64      /* MAX_NODES del DSM */
 #define MAXT       64      /* hilos por nodo */
 
-/* Vive en la página raíz (página 0). Todo lo que deben ver los demás nodos va aquí. */
+/* Vive en la pagina raiz (pagina 0). Todo lo que deben ver los demas nodos va aqui. */
 typedef struct {
     dsm_barrier_t bar;
     uint64_t A, B, C;                  /* punteros publicados por el nodo 0 */
     uint32_t ni, nj, nk, nodes;
-    uint64_t lda, ldb, ldc;            /* elementos por fila, ya rellenados a página */
+    uint64_t lda, ldb, ldc;            /* elementos por fila, ya rellenados a pagina */
     DATA_TYPE alpha, beta;
     double t_init[MAXN], t_comp[MAXN]; /* segundos, uno por nodo */
 } root_t;
@@ -48,7 +71,7 @@ typedef struct {
 typedef struct {
     int phase;                         /* 0 = inicializar, 1 = kernel */
     size_t r_lo, r_hi;                 /* filas de A y C */
-    size_t k_lo, k_hi;                 /* filas de B (solo inicialización) */
+    size_t k_lo, k_hi;                 /* filas de B (solo inicializacion) */
 } work_t;
 
 static root_t *R;
@@ -66,7 +89,7 @@ static void barrier(int me) {
     if (rc) { fprintf(stderr, "[nodo %d] dsm_barrier: %s\n", me, dsm_strerror(rc)); exit(1); }
 }
 
-/* Valores iniciales: las mismas fórmulas que init_array del original. */
+/* Valores iniciales: las mismas formulas que init_array del original. */
 static inline DATA_TYPE c0(size_t i, size_t j) { return (DATA_TYPE)((i * j + 1) % ni) / ni; }
 static inline DATA_TYPE a0(size_t i, size_t j) { return (DATA_TYPE)(i * (j + 1) % nk) / nk; }
 static inline DATA_TYPE b0(size_t i, size_t j) { return (DATA_TYPE)(i * (j + 2) % nj) / nj; }
@@ -78,6 +101,8 @@ static void split(size_t lo, size_t hi, int p, int q, size_t *a, size_t *b) {
     *b = *a + base + (p < (int)extra);
 }
 
+/* Hilo de trabajo (worker thread). Cada hilo toma un bloque de filas; al leer A y B de otros
+ * nodos se producen fallos de lectura que el DSM resuelve trayendo las paginas en S. */
 static void *worker(void *arg) {
     work_t *w = arg;
     DATA_TYPE alpha = R->alpha, beta = R->beta;
@@ -160,6 +185,8 @@ static int check(size_t samples) {
     return bad == 0;
 }
 
+/* Redondea una fila a un multiplo de la pagina. Asi las filas de dos nodos nunca comparten
+ * pagina y no hay invalidaciones por falso compartimiento al escribir C. */
 static size_t pad(size_t n, size_t ps) {
     size_t per = ps / sizeof(DATA_TYPE);
     return (n + per - 1) / per * per;
@@ -195,7 +222,7 @@ int main(int argc, char **argv) {
 
     barrier(me);                                   /* 0: todos unidos; antes no existen sus slices */
 
-    /* ---- 1. el nodo 0 reserva las matrices y las publica en la raíz ---- */
+    /* ---- 1. el nodo 0 reserva las matrices y las publica en la raiz ---- */
     if (me == 0) {
         R->nodes = nodes;
         R->ni = a_ni; R->nj = a_nj; R->nk = a_nk;
@@ -219,7 +246,7 @@ int main(int argc, char **argv) {
     ni = R->ni; nj = R->nj; nk = R->nk; lda = R->lda; ldb = R->ldb; ldc = R->ldc;
     A = (DATA_TYPE *)(uintptr_t)R->A; B = (DATA_TYPE *)(uintptr_t)R->B; C = (DATA_TYPE *)(uintptr_t)R->C;
 
-    /* ---- 2. inicialización repartida ---- */
+    /* ---- 2. inicializacion repartida ---- */
     R->t_init[me] = run_phase(0, me, nodes, T);
     barrier(me);                                   /* 2: A, B y C inicializadas */
 
@@ -229,7 +256,7 @@ int main(int argc, char **argv) {
     barrier(me);                                   /* 3: C calculada */
     double wall = now() - t0;
 
-    /* ---- 4. verificación en el nodo 0 ---- */
+    /* ---- 4. verificacion en el nodo 0 ---- */
     int ok = 1;
     if (me == 0) {
         for (int k = 0; k < nodes; k++) {

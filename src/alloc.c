@@ -1,21 +1,44 @@
-/* alloc.c - asignación distribuida en dos fases (Entregable 1, "Asignación de memoria").
+/*
+ * =================================================
  *
- * Una asignación es siempre un rango contiguo de páginas globales [start, start + n), para que
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
+/* alloc.c - asignacion distribuida en dos fases (Entregable 1, "Asignacion de memoria").
+ *
+ * Una asignacion es siempre un rango contiguo de paginas globales [start, start + n), para que
  * dsm_alloc devuelva un solo puntero. Como los slices de los nodos son consecutivos, el rango
- * puede cruzar el límite entre dos o más slices; cada tramo vive en un home distinto.
+ * puede cruzar el limite entre dos o mas slices; cada tramo vive en un home distinto.
  *
  * Fase 1 (reserva): el nodo que asigna elige un rango libre con su copia de la tabla de
- * asignaciones y envía ALLOC_REQUEST a cada home involucrado, en orden ascendente de página.
- * El home revisa que ninguna página del tramo esté asignada o reservada y la marca DF_RESERVED.
- * Si un home rechaza (otro nodo reservó antes), se envía ALLOC_ABORT a los que ya aceptaron y se
- * reintenta con otro rango, evitando el tramo ocupado que informó el home.
+ * asignaciones y envia ALLOC_REQUEST a cada home involucrado, en orden ascendente de pagina.
+ * El home revisa que ninguna pagina del tramo este asignada o reservada y la marca DF_RESERVED.
+ * Si un home rechaza (otro nodo reservo antes), se envia ALLOC_ABORT a los que ya aceptaron y se
+ * reintenta con otro rango, evitando el tramo ocupado que informo el home.
  *
- * Fase 2 (confirmación): ALLOC_COMMIT se difunde a todos los nodos. Los homes pasan sus páginas
- * de DF_RESERVED a DF_ALLOCATED y todos registran la asignación en la tabla replicada.
+ * Fase 2 (confirmacion): ALLOC_COMMIT se difunde a todos los nodos. Los homes pasan sus paginas
+ * de DF_RESERVED a DF_ALLOCATED y todos registran la asignacion en la tabla replicada.
  *
  * ALLOC_REQUEST, ALLOC_REPLY, ALLOC_COMMIT y ALLOC_ABORT son de hoja: el home solo toma
- * alloc_mx (nunca espera a la red ni a un semáforo de directorio), así que el hilo de red los
- * atiende en línea sin riesgo de interbloqueo. */
+ * alloc_mx (nunca espera a la red ni a un semaforo de directorio), asi que el hilo de red los
+ * atiende en linea sin riesgo de interbloqueo. */
 #include "internal.h"
 
 #define MAX_RESV     256   /* reservas pendientes en este home */
@@ -29,7 +52,7 @@ static inline uint8_t dflags(uint32_t p) { return __atomic_load_n(&G.dir[p].flag
 
 /* ---------- lado home ---------- */
 
-/* Reserva [first, first + num) del slice propio para alloc_id. Si hay páginas ocupadas, devuelve
+/* Reserva [first, first + num) del slice propio para alloc_id. Si hay paginas ocupadas, devuelve
  * DSM_E_NOMEM y el primer tramo ocupado en [*cf, *ce). */
 static int home_reserve(uint64_t id, uint32_t first, uint32_t num, uint16_t node, uint32_t *cf, uint32_t *ce) {
     int rc = DSM_OK, slot = -1;
@@ -52,7 +75,7 @@ out:
     return rc;
 }
 
-/* Termina una reserva: commit = 1 la convierte en asignación, commit = 0 la deshace. */
+/* Termina una reserva: commit = 1 la convierte en asignacion, commit = 0 la deshace. */
 static int home_finish(int i, int commit) {
     resv_t *r = &resv[i];
     for (uint32_t p = r->first; p < r->first + r->num; p++) {
@@ -74,7 +97,7 @@ static void home_end(uint64_t id, int commit) {
 
 void alloc_home_commit(uint64_t alloc_id) { home_end(alloc_id, 1); }
 
-/* El nodo que reservó cayó o salió antes de confirmar: sus reservas se deshacen. */
+/* El nodo que reservo cayo o salio antes de confirmar: sus reservas se deshacen. */
 void alloc_node_down(int node) {
     int changed = 0;
     pthread_mutex_lock(&G.alloc_mx);
@@ -109,9 +132,9 @@ static int snap_home(const node_entry_t *nt, int nn, uint32_t p) {
     return -1;
 }
 
-/* Elige el inicio de un rango libre de n páginas. Prefiere el que tenga más páginas en el slice
- * propio (así una asignación que cabe localmente no usa la red) y, a igualdad, la dirección más
- * baja. Devuelve -1 si no hay ningún rango libre de ese tamaño. */
+/* Elige el inicio de un rango libre de n paginas. Prefiere el que tenga mas paginas en el slice
+ * propio (asi una asignacion que cabe localmente no usa la red) y, a igualdad, la direccion mas
+ * baja. Devuelve -1 si no hay ningun rango libre de ese tamano. */
 static int64_t choose_range(uint32_t n, const node_entry_t *nt, int nn, const range_t *blk, int nb) {
     uint32_t total = 0;
     for (int i = 0; i < nn; i++)
@@ -120,15 +143,15 @@ static int64_t choose_range(uint32_t n, const node_entry_t *nt, int nn, const ra
     uint8_t *ok = calloc(total ? total : 1, 1);
     alloc_entry_t *al = malloc(sizeof(alloc_entry_t) * MAX_ALLOCS);
     if (!ok || !al) { free(ok); free(al); return -1; }
-    for (int i = 0; i < nn; i++) {                       /* solo homes vivos pueden recibir páginas */
+    for (int i = 0; i < nn; i++) {                       /* solo homes vivos pueden recibir paginas */
         if (nt[i].state != N_ALIVE) continue;
         uint32_t e = nt[i].first_page + nt[i].num_pages; if (e > total) e = total;
         memset(ok + nt[i].first_page, 1, e - nt[i].first_page);
     }
-    int na = alloc_table_snapshot(al, MAX_ALLOCS);       /* lo ya asignado en todo el clúster */
+    int na = alloc_table_snapshot(al, MAX_ALLOCS);       /* lo ya asignado en todo el cluster */
     for (int k = 0; k < na; k++)
         for (uint32_t p = al[k].first_page; p < al[k].first_page + al[k].num_pages && p < total; p++) ok[p] = 0;
-    for (uint32_t p = G.slice_first; p < G.slice_first + G.slice_num && p < total; p++)   /* reservas en curso aquí */
+    for (uint32_t p = G.slice_first; p < G.slice_first + G.slice_num && p < total; p++)   /* reservas en curso aqui */
         if (dflags(p) & (DF_ALLOCATED | DF_RESERVED)) ok[p] = 0;
     for (int k = 0; k < nb; k++)
         for (uint32_t p = blk[k].first; p < blk[k].end && p < total; p++) ok[p] = 0;
@@ -186,6 +209,11 @@ static int reserve_seg(uint64_t id, seg_t *s, range_t *busy) {
     return rc;
 }
 
+/* dsm_alloc en dos fases. Fase 1: se elige un rango libre y se reserva cada tramo en su home;
+ * como dos nodos pueden elegir el mismo rango al mismo tiempo, el home acepta al primero y al
+ * segundo le responde con el tramo en conflicto, que se aborta y se intenta en otro rango (hasta
+ * MAX_ATTEMPTS veces). Fase 2: con todo reservado se confirma y se difunde ALLOC_COMMIT para que
+ * todos los nodos tengan la misma tabla de asignaciones. */
 int alloc_distributed(size_t size, void **out) {
     uint32_t n = (uint32_t)((size + G.cfg.page_size - 1) / G.cfg.page_size);
     if ((uint64_t)n > G.max_pages) return DSM_E_NOMEM;
@@ -209,6 +237,7 @@ int alloc_distributed(size_t size, void **out) {
             p = e;
         }
         pthread_mutex_lock(&G.alloc_mx);
+        /* El alloc_id lleva el nodo en los 16 bits altos: asi es unico sin coordinarse con nadie. */
         uint64_t id = ((uint64_t)G.me << 48) | (++G.alloc_counter & 0xFFFFFFFFFFFFULL);
         pthread_mutex_unlock(&G.alloc_mx);
 
@@ -247,11 +276,11 @@ int alloc_distributed(size_t size, void **out) {
 }
 
 /* ---------- dsm_free: FREE_REQUEST / FREE_REPLY / FREE_COMMIT ----------
- * Solo el nodo que hizo la asignación puede liberarla, y ptr debe ser su inicio. El nodo pide a
+ * Solo el nodo que hizo la asignacion puede liberarla, y ptr debe ser su inicio. El nodo pide a
  * cada home involucrado (en orden ascendente) que recupere su tramo; el home revoca las copias,
- * pone las páginas en cero y las vuelve a contar como libres. Al final, FREE_COMMIT quita la
- * asignación de la tabla replicada en todos los nodos. Un acceso posterior a esa memoria es un
- * error de la aplicación (uso después de liberar) y termina en un fallo fatal "pagina no asignada". */
+ * pone las paginas en cero y las vuelve a contar como libres. Al final, FREE_COMMIT quita la
+ * asignacion de la tabla replicada en todos los nodos. Un acceso posterior a esa memoria es un
+ * error de la aplicacion (uso despues de liberar) y termina en un fallo fatal "pagina no asignada". */
 
 /* FREE_REQUEST (hilo de servicio: pager_reclaim espera a la red). */
 void alloc_serve_free(const msg_header_t *h, const uint8_t *pl, uint32_t len) {
@@ -275,7 +304,7 @@ int alloc_free(void *ptr) {
     if (a < base || a >= base + G.span || (a - base) % G.cfg.page_size) return DSM_E_INVAL;
     uint32_t p = (uint32_t)((a - base) / G.cfg.page_size);
     alloc_entry_t e;
-    if (p == 0 || !alloc_table_find(p, &e) || e.first_page != p) return DSM_E_INVAL;   /* la raíz no se libera */
+    if (p == 0 || !alloc_table_find(p, &e) || e.first_page != p) return DSM_E_INVAL;   /* la raiz no se libera */
     if ((int)(e.alloc_id >> 48) != G.me) return DSM_E_PERM;
     int rc = DSM_OK;
     for (uint32_t q = e.first_page, end = e.first_page + e.num_pages; q < end;) {
@@ -289,7 +318,7 @@ int alloc_free(void *ptr) {
             waiter_t *w = waiter_get(W_FREE, home, q, NULL, 0, 1);
             if (!w) { rc = DSM_E_NOMEM; break; }
             int r = send_msg_node(home, MSG_FREE_REQUEST, 0, w->request_id, q, 0, req, sizeof req, NULL, 0);
-            /* El home puede tener que revocar muchas páginas: el plazo crece con el tramo. */
+            /* El home puede tener que revocar muchas paginas: el plazo crece con el tramo. */
             if (r == DSM_OK) r = waiter_wait(w, G.cfg.request_timeout_ms * G.cfg.max_retries + num);
             if (r == DSM_OK) r = w->status;
             waiter_put(w);
@@ -297,7 +326,7 @@ int alloc_free(void *ptr) {
         }
         q = he;
     }
-    /* Aunque un home haya caído, la asignación deja de existir para el resto del clúster. */
+    /* Aunque un home haya caido, la asignacion deja de existir para el resto del cluster. */
     alloc_table_remove(e.alloc_id);
     uint8_t b[FREE_COMMIT_LEN]; put64(b, e.alloc_id);
     pthread_mutex_lock(&G.nodes_mx); int nn = G.n_nodes; pthread_mutex_unlock(&G.nodes_mx);

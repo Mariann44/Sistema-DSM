@@ -1,3 +1,26 @@
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
 /* protocol.h - formato de mensajes entre nodos (Entregable 1, "Protocolo de mensajes"). */
 #ifndef PROTOCOL_H
 #define PROTOCOL_H
@@ -11,6 +34,8 @@
 #define MAX_PAYLOAD (1u << 20)
 #define NODE_UNKNOWN 0xFFFF
 
+/* Codigos de mensaje agrupados por modulo: 0x0X membresia, 0x1X paginas, 0x2X asignacion,
+ * 0x3X locks y barreras, 0x4X consultas. */
 enum msg_type {
     MSG_HELLO = 0x01, MSG_JOIN_REQUEST = 0x02, MSG_JOIN_ACK = 0x03,
     MSG_NODE_JOINED = 0x04, MSG_NODE_LEAVE = 0x05, MSG_HEARTBEAT = 0x06,
@@ -25,11 +50,16 @@ enum msg_type {
     MSG_BARRIER_ENTER = 0x33, MSG_BARRIER_RELEASE = 0x34,
     MSG_ERROR = 0x7F
 };
+/* Banderas del encabezado. F_WRITE pide o concede escritura. F_HAS_COPY avisa que el que pide ya
+ * tiene copia S, asi el home puede no reenviar los datos. F_HAS_DATA indica que despues del
+ * encabezado viene la pagina. F_FETCH_INVAL pide al dueno que entregue la pagina y la invalide. */
 #define F_WRITE       0x0001
 #define F_HAS_COPY    0x0002
 #define F_HAS_DATA    0x0004
 #define F_FETCH_INVAL 0x0008
 
+/* Encabezado fijo de 24 bytes antes de cada mensaje. Los enteros viajan en orden de red. Como TCP
+ * es un flujo de bytes, payload_len es lo que permite saber donde termina cada mensaje. */
 typedef struct {
     uint16_t magic; uint8_t version; uint8_t type;
     uint16_t src_node; uint16_t flags;
@@ -38,7 +68,7 @@ typedef struct {
 } msg_header_t;
 _Static_assert(sizeof(msg_header_t) == 24, "encabezado de 24 bytes");
 
-/* Serialización manual de enteros (orden de red) para payloads. */
+/* Serializacion manual de enteros (orden de red) para payloads. */
 static inline void put16(uint8_t *b, uint16_t v) { v = htons(v); memcpy(b, &v, 2); }
 static inline void put32(uint8_t *b, uint32_t v) { v = htonl(v); memcpy(b, &v, 4); }
 static inline void put64(uint8_t *b, uint64_t v) { v = htobe64(v); memcpy(b, &v, 8); }
@@ -54,7 +84,7 @@ static inline uint64_t get64(const uint8_t *b) { uint64_t v; memcpy(&v, b, 8); r
 /* alloc_wire_t (32 B): alloc_id u64, size_bytes u64, dsm_pid u32, first_page u32, num_pages u32, reserved u32 */
 #define ALLOC_WIRE_LEN 32
 /* ALLOC_REQUEST (16 B): alloc_id u64, first_page u32, num_pages u32 (tramo que vive en el home destino).
- * ALLOC_REPLY con DSM_E_NOMEM (8 B): primera página ocupada u32, fin del tramo ocupado u32 (exclusivo).
+ * ALLOC_REPLY con DSM_E_NOMEM (8 B): primera pagina ocupada u32, fin del tramo ocupado u32 (exclusivo).
  * ALLOC_ABORT (8 B): alloc_id u64. */
 #define ALLOC_REQ_LEN  16
 #define ALLOC_CONFLICT_LEN 8

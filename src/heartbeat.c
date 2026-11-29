@@ -1,14 +1,37 @@
-/* heartbeat.c - latidos por HB_PORT y detección de fallas (ALIVE -> SUSPECT -> DOWN).
+/*
+ * =================================================
  *
- * Cada nodo abre una conexión de salida hacia el HB_PORT de cada vecino y le envía un
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
+/* heartbeat.c - latidos por HB_PORT y deteccion de fallas (ALIVE -> SUSPECT -> DOWN).
+ *
+ * Cada nodo abre una conexion de salida hacia el HB_PORT de cada vecino y le envia un
  * HEARTBEAT cada HEARTBEAT_INTERVAL_MS. Los latidos que llegan se leen en este mismo
- * hilo, con su propio poll(), separado del hilo de red: así la transferencia de páginas
+ * hilo, con su propio poll(), separado del hilo de red: asi la transferencia de paginas
  * por DATA_PORT no retrasa los latidos ni provoca falsos positivos.
  *
  * Sin latidos durante SUSPECT_AFTER_MS el vecino pasa a SUSPECT; si vuelve a latir regresa
  * a ALIVE. Sin latidos durante HEARTBEAT_TIMEOUT_MS pasa a DOWN, de forma definitiva: sus
- * páginas quedan no disponibles y las esperas pendientes sobre él terminan con
- * DSM_E_NODE_DOWN. Un cierre de la conexión de datos también lo marca DOWN (membership.c).
+ * paginas quedan no disponibles y las esperas pendientes sobre el terminan con
+ * DSM_E_NODE_DOWN. Un cierre de la conexion de datos tambien lo marca DOWN (membership.c).
  */
 #include "internal.h"
 #include <poll.h>
@@ -27,6 +50,7 @@ const char *node_state_name(int st) {
     }
 }
 
+/* Plazos cortos en los sockets de latidos: un vecino lento nunca debe detener este hilo. */
 static void set_timeouts(int fd, int ms) {
     struct timeval tv = { ms / 1000, (ms % 1000) * 1000 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
@@ -36,7 +60,7 @@ static void set_timeouts(int fd, int ms) {
 
 static void drop_in(int i) { close(in_fds[i]); in_fds[i] = in_fds[--n_in]; }
 
-/* Lee un mensaje completo de una conexión entrante. -1 = conexión cerrada o inválida. */
+/* Lee un mensaje completo de una conexion entrante. -1 = conexion cerrada o invalida. */
 static int read_one(int fd) {
     msg_header_t h; uint8_t pl[HEARTBEAT_LEN];
     if (recv(fd, &h, sizeof h, MSG_WAITALL) != (ssize_t)sizeof h) return -1;
@@ -65,7 +89,7 @@ static void poll_incoming(int timeout_ms) {
     pfd[n++] = (struct pollfd){ G.hb_listen_fd, POLLIN, 0 };
     for (int i = 0; i < n_in; i++) pfd[n++] = (struct pollfd){ in_fds[i], POLLIN, 0 };
     if (poll(pfd, n, timeout_ms) <= 0) return;
-    for (int i = n - 1; i >= 1; i--) {   /* de atrás hacia adelante: drop_in mueve el último */
+    for (int i = n - 1; i >= 1; i--) {   /* de atras hacia adelante: drop_in mueve el ultimo */
         if (!(pfd[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
         if (read_one(pfd[i].fd) < 0) drop_in(i - 1);
     }
@@ -77,7 +101,7 @@ static void poll_incoming(int timeout_ms) {
     }
 }
 
-/* Envía un latido a cada vecino vivo; abre la conexión de salida si aún no existe. */
+/* Envia un latido a cada vecino vivo; abre la conexion de salida si aun no existe. */
 static void send_beats(void) {
     uint8_t pl[HEARTBEAT_LEN] = {0};
     pl[0] = N_ALIVE;
@@ -108,7 +132,7 @@ static void send_beats(void) {
     }
 }
 
-/* Revisa cuánto tiempo lleva cada vecino sin latir y aplica las transiciones. */
+/* Revisa cuanto tiempo lleva cada vecino sin latir y aplica las transiciones. */
 static void check_timeouts(void) {
     uint64_t now = now_ms();
     for (int i = 0; i < MAX_NODES_HARD; i++) {

@@ -1,5 +1,28 @@
-/* pager.c - doble mapeo (memfd), manejador de SIGSEGV, tabla de páginas local,
- * máquina de estados MSI y directorio del home. */
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
+/* pager.c - doble mapeo (memfd), manejador de SIGSEGV, tabla de paginas local,
+ * maquina de estados MSI y directorio del home. */
 #include "internal.h"
 #include <signal.h>
 #include <sys/mman.h>
@@ -10,9 +33,11 @@
 #endif
 #define NONE_OWNER 0xFFFF
 
+/* Permiso de la vista de aplicacion para cada estado: M lectura y escritura, S solo lectura y el
+ * resto (I, PR, PW) sin acceso, para que cualquier acceso a esas paginas provoque SIGSEGV. */
 static inline int prot_of(int st) { return st == PG_M ? (PROT_READ | PROT_WRITE) : st == PG_S ? PROT_READ : PROT_NONE; }
 
-/* Diagnóstico sin malloc/printf: el manejador no puede devolver un error a la aplicación. */
+/* Diagnostico sin malloc/printf: el manejador no puede devolver un error a la aplicacion. */
 static void fatal_fault(uint32_t p, int home, const char *cause) {
     char b[256];
     int n = snprintf(b, sizeof b, "[dsm n%u] FALLO FATAL: addr=%p page_id=%u home=%d causa=%s\n",
@@ -21,6 +46,7 @@ static void fatal_fault(uint32_t p, int home, const char *cause) {
     abort();
 }
 
+/* Cambia el estado local de una pagina junto con su permiso. */
 static void local_set(uint32_t p, int st) {
     sem_wait(plock(p));
     mprotect(app_addr(p), G.cfg.page_size, prot_of(st));
@@ -31,6 +57,9 @@ static void local_set(uint32_t p, int st) {
 static void cache_note(uint32_t p);
 
 /* ---------- home: operaciones del directorio (con dir_locks[p] tomado) ---------- */
+/* Pide la pagina al nodo que la tiene en M. Con inval=1 ese nodo la pierde (pasa a I); con
+ * inval=0 se queda con una copia S. Los datos se guardan en la vista de sistema del home, que es
+ * la copia de referencia. */
 static int fetch_from(uint32_t p, int owner, int inval) {
     if (owner == G.me) { local_set(p, inval ? PG_I : PG_S); return DSM_OK; }
     uint32_t ps = G.cfg.page_size; uint8_t *tmp = malloc(4 + ps); int rc = DSM_E_TIMEOUT;
@@ -50,6 +79,8 @@ static int fetch_from(uint32_t p, int owner, int inval) {
     return rc;
 }
 
+/* Envia INVALIDATE a cada nodo de la mascara y espera un ACK por cada uno. La escritura no se
+ * concede hasta que llegan todos: eso garantiza que nadie siga leyendo un valor viejo. */
 static int invalidate_set(uint32_t p, uint64_t mask) {
     if (mask & (1ULL << G.me)) { local_set(p, PG_I); mask &= ~(1ULL << G.me); }
     int count = __builtin_popcountll(mask);
@@ -60,7 +91,7 @@ static int invalidate_set(uint32_t p, uint64_t mask) {
         if (!(mask & (1ULL << i))) continue;
         atomic_fetch_add(&G.st.inv_sent, 1);
         if (send_msg_node(i, MSG_INVALIDATE, 0, w->request_id, p, 0, NULL, 0, NULL, 0) != DSM_OK) {
-            msg_header_t fake = { .type = MSG_INVALIDATE_ACK, .request_id = w->request_id }; /* nodo caído: no hay quien invalidar */
+            msg_header_t fake = { .type = MSG_INVALIDATE_ACK, .request_id = w->request_id }; /* nodo caido: no hay quien invalidar */
             waiter_complete(&fake, NULL, 0);
         }
     }
@@ -70,14 +101,18 @@ static int invalidate_set(uint32_t p, uint64_t mask) {
     return rc;
 }
 
-/* Atiende una solicitud (lectura o escritura) de R sobre la página p. */
+/* Atiende una solicitud (lectura o escritura) de R sobre la pagina p. Logica del directorio:
+ *   - Lectura: si alguien la tiene en M se le pide y queda en S; el solicitante entra al
+ *     copyset y recibe los datos.
+ *   - Escritura: se le quita al dueno anterior, se invalidan todas las copias S y el
+ *     solicitante queda como unico dueno. Si ya tenia una copia valida no se le reenvian datos. */
 static int home_serve(uint32_t p, uint16_t R, int write, int has_copy, int *has_data, int *grant_w, uint32_t *ver) {
     dir_entry_t *d = &G.dir[p]; uint64_t bit = 1ULL << R; int rc = DSM_OK;
     *has_data = 0; *grant_w = write;
-    /* DF_RESERVED también vale: el COMMIT y la primera solicitud del que asignó pueden cruzarse */
+    /* DF_RESERVED tambien vale: el COMMIT y la primera solicitud del que asigno pueden cruzarse */
     if (!(__atomic_load_n(&d->flags, __ATOMIC_ACQUIRE) & (DF_ALLOCATED | DF_RESERVED))) return DSM_E_INVAL;
     if (!write) {
-        if (d->owner == R) { *grant_w = 1; goto out; } /* reintento tardío: ya es dueño */
+        if (d->owner == R) { *grant_w = 1; goto out; } /* reintento tardio: ya es dueno */
         if (d->owner != NONE_OWNER) {
             if ((rc = fetch_from(p, d->owner, 0))) return rc;
             d->copyset |= 1ULL << d->owner; d->owner = NONE_OWNER;
@@ -98,11 +133,13 @@ out:
     return DSM_OK;
 }
 
+/* PAGE_REQUEST en el home. Corre en un hilo de servicio porque puede tener que esperar el FETCH
+ * o las invalidaciones de otros nodos. */
 void pager_serve_request(const msg_header_t *h) {
     uint32_t p = h->page_id; uint16_t R = h->src_node;
     int has_data = 0, gw = 0, rc; uint32_t ver = 0; uint8_t vb[4];
     if (home_of(p) != G.me) { send_msg_node(R, MSG_PAGE_DATA, 0, h->request_id, p, DSM_E_INVAL, NULL, 0, NULL, 0); return; }
-    sem_wait(dlock(p)); /* se mantiene hasta enviar PAGE_DATA: así el orden en el socket es el del directorio */
+    sem_wait(dlock(p)); /* se mantiene hasta enviar PAGE_DATA: asi el orden en el socket es el del directorio */
     rc = home_serve(p, R, (h->flags & F_WRITE) != 0, (h->flags & F_HAS_COPY) != 0, &has_data, &gw, &ver);
     if (rc != DSM_OK) send_msg_node(R, MSG_PAGE_DATA, 0, h->request_id, p, rc, NULL, 0, NULL, 0);
     else {
@@ -169,13 +206,15 @@ void pager_on_fetch(const msg_header_t *h) {
     atomic_fetch_add(&G.st.pages_sent, 1);
 }
 
+/* INVALIDATE: si la tenemos en S se quita el permiso y pasa a I. Siempre se confirma con
+ * INVALIDATE_ACK, aunque no haya habido nada que invalidar. */
 void pager_on_invalidate(const msg_header_t *h) {
     uint32_t p = h->page_id;
     sem_wait(plock(p));
     int st = G.pages[p].state;
     if (st == PG_S) { mprotect(app_addr(p), G.cfg.page_size, PROT_NONE); G.pages[p].state = PG_I; }
-    else if (st == PG_PW) mprotect(app_addr(p), G.cfg.page_size, PROT_NONE); /* copia S vieja; el home enviará datos */
-    /* PR: la invalidación es anterior a la concesión (FIFO en el socket del home). M: no debería ocurrir. */
+    else if (st == PG_PW) mprotect(app_addr(p), G.cfg.page_size, PROT_NONE); /* copia S vieja; el home enviara datos */
+    /* PR: la invalidacion es anterior a la concesion (FIFO en el socket del home). M: no deberia ocurrir. */
     sem_post(plock(p));
     atomic_fetch_add(&G.st.inv_received, 1);
     send_msg_node(h->src_node, MSG_INVALIDATE_ACK, 0, h->request_id, p, DSM_OK, NULL, 0, NULL, 0);
@@ -189,9 +228,12 @@ static int waiter_pending(uint32_t rid) {
     return r;
 }
 
+/* Respuesta a un PAGE_REQUEST nuestro: se copian los datos en la vista de sistema, se fija el
+ * estado (M o S) y se abre el permiso. Recien entonces se despierta al hilo que fallo; al volver
+ * del manejador el procesador repite la instruccion y esta vez funciona. */
 void pager_on_page_data(const msg_header_t *h, const uint8_t *pl, uint32_t len) {
     uint32_t p = h->page_id, ps = G.cfg.page_size;
-    if (!waiter_pending(h->request_id)) return; /* respuesta tardía: se descarta */
+    if (!waiter_pending(h->request_id)) return; /* respuesta tardia: se descarta */
     sem_wait(plock(p));
     local_page_t *lp = &G.pages[p];
     if (h->status != DSM_OK) { mprotect(app_addr(p), ps, PROT_NONE); lp->state = PG_I; }
@@ -204,17 +246,17 @@ void pager_on_page_data(const msg_header_t *h, const uint8_t *pl, uint32_t len) 
         if (h->flags & F_HAS_DATA) atomic_fetch_add(&G.st.pages_received, 1);
     }
     sem_post(plock(p));
-    waiter_complete(h, NULL, 0); /* despierta al hilo que falló */
+    waiter_complete(h, NULL, 0); /* despierta al hilo que fallo */
 }
 
-/* ---------- caché de páginas remotas (CACHE_MAX_PAGES) y PAGE_WRITEBACK ----------
- * Cada página remota que llega (PAGE_DATA) entra al final de una cola FIFO. Cuando la cola supera
- * CACHE_MAX_PAGES, el hilo que acaba de resolver un fallo expulsa las más antiguas:
- *   - una copia S se descarta sin red (el home la sigue teniendo en el copyset; una invalidación
- *     futura sobre una página en I solo se confirma);
- *   - una página en M se devuelve a su home con PAGE_WRITEBACK, y el home vuelve a ser su dueño.
- * Mientras dura el writeback la página queda en PW, así que un fallo sobre ella espera igual que
- * con una solicitud en curso. dsm_finalize usa el mismo writeback para todas sus páginas M remotas. */
+/* ---------- cache de paginas remotas (CACHE_MAX_PAGES) y PAGE_WRITEBACK ----------
+ * Cada pagina remota que llega (PAGE_DATA) entra al final de una cola FIFO. Cuando la cola supera
+ * CACHE_MAX_PAGES, el hilo que acaba de resolver un fallo expulsa las mas antiguas:
+ *   - una copia S se descarta sin red (el home la sigue teniendo en el copyset; una invalidacion
+ *     futura sobre una pagina en I solo se confirma);
+ *   - una pagina en M se devuelve a su home con PAGE_WRITEBACK, y el home vuelve a ser su dueno.
+ * Mientras dura el writeback la pagina queda en PW, asi que un fallo sobre ella espera igual que
+ * con una solicitud en curso. dsm_finalize usa el mismo writeback para todas sus paginas M remotas. */
 #define WB_BATCH 32
 typedef struct { uint32_t page, seq; } cache_ent_t;
 static cache_ent_t *cring; static uint32_t c_cap, c_head, c_count, c_seq;
@@ -236,8 +278,8 @@ static int node_usable(int n) {
     return st == N_ALIVE || st == N_SUSPECT;
 }
 
-/* Devuelve a su home las páginas de pg[] (ya en PW y con PROT_NONE). Agrupa por home y espera un
- * WRITEBACK_ACK por página. Al terminar, las páginas que siguen en PW pasan a I. */
+/* Devuelve a su home las paginas de pg[] (ya en PW y con PROT_NONE). Agrupa por home y espera un
+ * WRITEBACK_ACK por pagina. Al terminar, las paginas que siguen en PW pasan a I. */
 static int writeback_pages(const uint32_t *pg, int n) {
     int done = 0, lost = 0;
     uint8_t sent[WB_BATCH] = { 0 };
@@ -273,7 +315,7 @@ static int writeback_pages(const uint32_t *pg, int n) {
     return done;
 }
 
-/* Marca p para writeback si es una página remota en M. Devuelve 1 si la marcó. */
+/* Marca p para writeback si es una pagina remota en M. Devuelve 1 si la marco. */
 static int take_for_writeback(uint32_t p) {
     local_page_t *lp = &G.pages[p];
     if (lp->state != PG_M || home_of(p) == G.me) return 0;
@@ -282,6 +324,10 @@ static int take_for_writeback(uint32_t p) {
     return 1;
 }
 
+/* Reemplazo FIFO de la cache de paginas remotas. Una copia S se descarta sin avisar (el home
+ * tiene los datos); una pagina en M primero se devuelve al home con PAGE_WRITEBACK, en lotes de
+ * WB_BATCH. cache_seq detecta entradas viejas del anillo: si la pagina se fue y volvio, solo
+ * cuenta la entrada mas reciente. */
 static void cache_evict(void) {
     uint32_t wb[WB_BATCH]; int nwb = 0;
     for (int k = 0; k < 4 * WB_BATCH; k++) {
@@ -302,7 +348,7 @@ static void cache_evict(void) {
     if (nwb) writeback_pages(wb, nwb);
 }
 
-/* dsm_finalize: todas las páginas remotas en M vuelven a su home antes de salir. */
+/* dsm_finalize: todas las paginas remotas en M vuelven a su home antes de salir. */
 void pager_writeback_all(void) {
     uint32_t wb[WB_BATCH]; int nwb = 0; uint64_t total = 0;
     for (uint32_t p = 0; p < G.max_pages; p++) {
@@ -327,7 +373,7 @@ void pager_serve_writeback(const msg_header_t *h, const uint8_t *pl, uint32_t le
         sem_wait(dlock(p));
         dir_entry_t *d = &G.dir[p];
         if (h->flags & F_HAS_DATA) {
-            /* Si el dueño ya cambió (el home la pidió con FETCH mientras tanto), el writeback es viejo y se ignora. */
+            /* Si el dueno ya cambio (el home la pidio con FETCH mientras tanto), el writeback es viejo y se ignora. */
             if (len >= G.cfg.page_size && d->owner == X) {
                 memcpy(sys_addr(p), pl, G.cfg.page_size);
                 d->owner = G.me; d->copyset = 0;
@@ -341,6 +387,8 @@ void pager_serve_writeback(const msg_header_t *h, const uint8_t *pl, uint32_t le
 }
 
 /* ---------- lado que falla ---------- */
+/* Envia PAGE_REQUEST al home y espera PAGE_DATA. Si se agota el plazo se reintenta con un
+ * request_id nuevo, hasta MAX_RETRIES veces; si despues llega la respuesta vieja, se descarta. */
 static int remote_request(uint32_t p, int home, int write, int has_copy) {
     int rc = DSM_E_TIMEOUT;
     for (uint32_t t = 0; t < G.cfg.max_retries && rc == DSM_E_TIMEOUT; t++) {
@@ -353,6 +401,10 @@ static int remote_request(uint32_t p, int home, int write, int has_copy) {
     return rc;
 }
 
+/* Resuelve un fallo de pagina en el hilo de la aplicacion que fallo. El ciclo se repite hasta
+ * que la pagina tiene el permiso necesario: puede dar varias vueltas si otro hilo la estaba
+ * pidiendo o si llego una invalidacion en medio. Al final, si la cache de paginas remotas paso
+ * su limite, este mismo hilo expulsa las mas viejas. */
 static void fault_page(uint32_t p, int write) {
     struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
     uint64_t deadline = now_ms() + (uint64_t)G.cfg.request_timeout_ms * G.cfg.max_retries;
@@ -370,7 +422,7 @@ static void fault_page(uint32_t p, int write) {
             if (rc) fatal_fault(p, home, rc == DSM_E_INVAL ? "pagina no asignada" : "error en el directorio local");
             continue;
         }
-        if (st == PG_PR || st == PG_PW) { /* otro hilo ya la pidió: esperar el resultado */
+        if (st == PG_PR || st == PG_PW) { /* otro hilo ya la pidio: esperar el resultado */
             sem_post(plock(p));
             if (now_ms() > deadline) fatal_fault(p, home, "timeout esperando otra solicitud en curso");
             usleep(100); continue;
@@ -387,10 +439,14 @@ static void fault_page(uint32_t p, int write) {
     if (__atomic_load_n(&c_count, __ATOMIC_RELAXED) > G.cfg.cache_max_pages) cache_evict();
 }
 
+/* Manejador de SIGSEGV. Si la direccion no es del espacio DSM es un error real de la aplicacion:
+ * se restaura el manejador por defecto y al volver la instruccion falla otra vez y el proceso
+ * termina como siempre. Si es del DSM se calcula la pagina y, en x86-64, el bit 1 del codigo de
+ * error (REG_ERR) dice si el acceso fue una escritura. */
 static void segv_handler(int sig, siginfo_t *si, void *uc) {
     (void)sig;
     uintptr_t a = (uintptr_t)si->si_addr, base = (uintptr_t)G.app;
-    if (a < base || a >= base + G.span) { signal(SIGSEGV, SIG_DFL); return; } /* error real de la aplicación */
+    if (a < base || a >= base + G.span) { signal(SIGSEGV, SIG_DFL); return; } /* error real de la aplicacion */
     uint32_t p = (a - base) / G.cfg.page_size; int write;
 #if defined(__x86_64__)
     write = (((ucontext_t *)uc)->uc_mcontext.gregs[REG_ERR] & 2) != 0;
@@ -400,7 +456,12 @@ static void segv_handler(int sig, siginfo_t *si, void *uc) {
     fault_page(p, write);
 }
 
-/* ---------- inicialización ---------- */
+/* ---------- inicializacion ---------- */
+/* Doble mapeo: un solo archivo en memoria (memfd) mapeado dos veces. La vista de aplicacion va
+ * en GLOBAL_BASE_ADDR, igual en todos los nodos para que un puntero valga lo mismo en todos, y
+ * arranca sin permisos. La vista de sistema siempre tiene lectura y escritura y es por donde el
+ * DSM copia paginas. MAP_FIXED_NOREPLACE hace que falle si esa direccion ya esta ocupada, en
+ * vez de pisar otro mapeo. */
 int pager_init(void) {
     dsm_config_t *c = &G.cfg;
     G.span = (size_t)c->max_global_mb << 20; G.max_pages = G.span / c->page_size;
@@ -421,12 +482,14 @@ int pager_init(void) {
     return sigaction(SIGSEGV, &sa, NULL) == 0 ? DSM_OK : DSM_E_MMAP;
 }
 
+/* Las paginas del slice propio arrancan en M con este nodo como dueno: el home tiene la copia
+ * inicial y la aplicacion local las usa sin fallos. */
 void pager_init_slice(uint32_t first, uint32_t num) {
     pthread_mutex_lock(&G.alloc_mx);
     G.slice_first = first; G.slice_num = num; G.slice_free = num - (first == 0 ? 1 : 0);
     pthread_mutex_unlock(&G.alloc_mx);
     for (uint32_t p = first; p < first + num; p++) { G.pages[p].state = PG_M; G.dir[p].owner = G.me; G.dir[p].copyset = 0; }
-    if (first == 0) { /* página 0 = raíz: se registra como la asignación 0 del fundador */
+    if (first == 0) { /* pagina 0 = raiz: se registra como la asignacion 0 del fundador */
         __atomic_fetch_or(&G.dir[0].flags, DF_ALLOCATED, __ATOMIC_RELEASE);
         alloc_entry_t root = { .alloc_id = (uint64_t)G.me << 48, .size_bytes = G.cfg.page_size,
                                .dsm_pid = make_dsm_pid(G.me, (uint32_t)getpid()), .first_page = 0, .num_pages = 1 };
@@ -442,7 +505,7 @@ void pager_shutdown(void) {
     free(cring); cring = NULL;
 }
 
-/* ---------- páginas libres del slice propio ---------- */
+/* ---------- paginas libres del slice propio ---------- */
 uint32_t pager_free_pages(void) {
     pthread_mutex_lock(&G.alloc_mx);
     uint32_t f = G.slice_free;
@@ -450,7 +513,7 @@ uint32_t pager_free_pages(void) {
     return f;
 }
 
-/* Mantiene al día la fila propia de la tabla de nodos */
+/* Mantiene al dia la fila propia de la tabla de nodos */
 void pager_update_self_free(void) {
     uint32_t f = pager_free_pages();          /* alloc_mx y nodes_mx nunca se toman anidados */
     pthread_mutex_lock(&G.nodes_mx);
@@ -482,7 +545,7 @@ out:
     return rc;
 }
 
-/* Búsqueda binaria de la asignación que contiene la página. 1 si la encontró. */
+/* Busqueda binaria de la asignacion que contiene la pagina. 1 si la encontro. */
 int alloc_table_find(uint32_t page, alloc_entry_t *out) {
     int found = 0, lo = 0, hi;
     pthread_rwlock_rdlock(&G.allocs_rw);
@@ -505,8 +568,8 @@ int alloc_table_snapshot(alloc_entry_t *out, int cap) {
     return n;
 }
 
-/* ALLOC_COMMIT (hoja): registra la asignación difundida por el nodo que asignó. Si este nodo es
- * home de algún tramo, además convierte su reserva en asignación (alloc.c). */
+/* ALLOC_COMMIT (hoja): registra la asignacion difundida por el nodo que asigno. Si este nodo es
+ * home de algun tramo, ademas convierte su reserva en asignacion (alloc.c). */
 void pager_on_alloc_commit(const uint8_t *pl, uint32_t len) {
     if (len < ALLOC_WIRE_LEN) return;
     alloc_entry_t a; alloc_unwire(pl, &a);
@@ -514,15 +577,15 @@ void pager_on_alloc_commit(const uint8_t *pl, uint32_t len) {
     alloc_home_commit(a.alloc_id);
 }
 
-/* ---------- liberación (dsm_free y salida de un nodo) ----------
- * El home recupera [first, first + num) de su slice: revoca la copia M del dueño (FETCH con
- * invalidación, sin usar los datos), invalida las copias S, vuelve a ser el dueño, pone la página
+/* ---------- liberacion (dsm_free y salida de un nodo) ----------
+ * El home recupera [first, first + num) de su slice: revoca la copia M del dueno (FETCH con
+ * invalidacion, sin usar los datos), invalida las copias S, vuelve a ser el dueno, pone la pagina
  * en cero y la marca libre. Puede esperar a la red: solo se llama desde un hilo de servicio, un
- * hilo de la aplicación o un hilo propio, nunca desde el hilo de red. Devuelve las páginas liberadas. */
+ * hilo de la aplicacion o un hilo propio, nunca desde el hilo de red. Devuelve las paginas liberadas. */
 uint32_t pager_reclaim(uint32_t first, uint32_t num) {
     uint32_t freed = 0;
     for (uint32_t p = first; p < first + num; p++) {
-        if (p == 0 || p < G.slice_first || p >= G.slice_first + G.slice_num) continue;   /* la raíz no se libera */
+        if (p == 0 || p < G.slice_first || p >= G.slice_first + G.slice_num) continue;   /* la raiz no se libera */
         sem_wait(dlock(p));
         dir_entry_t *d = &G.dir[p];
         if (__atomic_load_n(&d->flags, __ATOMIC_ACQUIRE) & DF_ALLOCATED) {
@@ -543,7 +606,7 @@ uint32_t pager_reclaim(uint32_t first, uint32_t num) {
     return freed;
 }
 
-/* Quita una asignación de la tabla replicada. 1 si estaba. */
+/* Quita una asignacion de la tabla replicada. 1 si estaba. */
 int alloc_table_remove(uint64_t alloc_id) {
     int found = 0;
     pthread_rwlock_wrlock(&G.allocs_rw);
@@ -557,7 +620,7 @@ int alloc_table_remove(uint64_t alloc_id) {
 }
 
 /* NODE_LEAVE: las asignaciones del nodo que sale se quitan de la tabla y, en un hilo aparte (el
- * hilo de red no puede esperar), el home recupera las páginas que caen en su slice. */
+ * hilo de red no puede esperar), el home recupera las paginas que caen en su slice. */
 typedef struct { uint32_t first, num; } reclaim_rng_t;
 typedef struct { int n, node; reclaim_rng_t r[]; } reclaim_job_t;
 static _Atomic int reclaim_active;   /* dsm_finalize espera a que terminen antes de liberar las tablas */

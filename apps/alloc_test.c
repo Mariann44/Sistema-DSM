@@ -1,18 +1,41 @@
-/* alloc_test: prueba de la asignación distribuida (dsm_alloc en dos fases).
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
+/* alloc_test: prueba de la asignacion distribuida (dsm_alloc en dos fases).
  * Uso: alloc_test dsm.conf <nodos>   (una terminal por nodo, o tests/run_alloc.sh)
  *
- * Fase 1: el nodo 1 pide 1,5 veces NODE_MEM_MB. No cabe en su slice, así que el rango
- *         tiene que cruzar al slice de otro nodo. Lo llena con un patrón y todos lo verifican.
+ * Fase 1: el nodo 1 pide 1,5 veces NODE_MEM_MB. No cabe en su slice, asi que el rango
+ *         tiene que cruzar al slice de otro nodo. Lo llena con un patron y todos lo verifican.
  * Fase 2: los nodos 0 y 2 piden NODE_MEM_MB / 2 al mismo tiempo. Al nodo 0 ya no le cabe en su
- *         slice y ambos escogen el mismo rango (el inicio del slice del nodo 2), así que sus
+ *         slice y ambos escogen el mismo rango (el inicio del slice del nodo 2), asi que sus
  *         reservas chocan en el home: uno gana y el otro debe reintentar en otro rango.
  * Fase 3: todos los nodos piden 2 bloques de 1 MB al mismo tiempo.
- *         En las fases 2 y 3 el nodo 0 revisa que ningún bloque se traslape con otro y que cada
- *         página tenga la marca de quien la pidió.
- * Fase 4: una asignación más grande que toda la memoria libre debe fallar con DSM_E_NOMEM.
- * Fase 5: el nodo 1 libera su asignación grande con dsm_free (los errores de uso se revisan:
- *         doble liberación, puntero que no es el inicio, asignación de otro nodo). Después el
- *         nodo 2 pide el mismo tamaño, que solo cabe si la memoria se recuperó, y la recibe en cero. */
+ *         En las fases 2 y 3 el nodo 0 revisa que ningun bloque se traslape con otro y que cada
+ *         pagina tenga la marca de quien la pidio.
+ * Fase 4: una asignacion mas grande que toda la memoria libre debe fallar con DSM_E_NOMEM.
+ * Fase 5: el nodo 1 libera su asignacion grande con dsm_free (los errores de uso se revisan:
+ *         doble liberacion, puntero que no es el inicio, asignacion de otro nodo). Despues el
+ *         nodo 2 pide el mismo tamano, que solo cabe si la memoria se recupero, y la recibe en cero. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -48,7 +71,7 @@ int main(int argc, char **argv) {
     root_t *r = dsm_root();
     dsm_barrier(&r->bar, n);
 
-    /* ---- fase 1: una asignación que no cabe en un solo nodo ---- */
+    /* ---- fase 1: una asignacion que no cabe en un solo nodo ---- */
     if (me == 1) {
         size_t size = (size_t)read_mem_mb(argv[1]) * 3 / 2 << 20; void *p;
         rc = dsm_alloc(size, &p);
@@ -95,7 +118,7 @@ int main(int argc, char **argv) {
     }
     dsm_barrier(&r->bar, n);
 
-    /* ---- fase 3: asignaciones simultáneas desde todos los nodos ---- */
+    /* ---- fase 3: asignaciones simultaneas desde todos los nodos ---- */
     for (int k = 0; k < K; k++) {
         void *p;
         if ((rc = dsm_alloc(BLK, &p))) { printf("[nodo %d] dsm_alloc(1 MB) #%d: %s\n", me, k, dsm_strerror(rc)); fails++; continue; }
@@ -121,7 +144,7 @@ int main(int argc, char **argv) {
     }
     dsm_barrier(&r->bar, n);
 
-    /* ---- fase 4: más memoria de la que hay ---- */
+    /* ---- fase 4: mas memoria de la que hay ---- */
     if (me == 2) {
         void *p; size_t huge = (size_t)read_mem_mb(argv[1]) * (n + 1) << 20;
         rc = dsm_alloc(huge, &p);
@@ -130,7 +153,7 @@ int main(int argc, char **argv) {
     }
     dsm_barrier(&r->bar, n);
 
-    /* ---- fase 5: dsm_free y reutilización ---- */
+    /* ---- fase 5: dsm_free y reutilizacion ---- */
     if (me == 1 && r->big_ptr) {
         void *big = (void *)(uintptr_t)r->big_ptr;
         int e1 = dsm_free((char *)big + ps), e2 = dsm_free(big), e3 = dsm_free(big);

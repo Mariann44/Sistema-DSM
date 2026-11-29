@@ -1,14 +1,37 @@
-/* cache_test: prueba del reemplazo por CACHE_MAX_PAGES y de PAGE_WRITEBACK.
- * Uso: cache_test conf/dsm_cache.conf 3   (CACHE_MAX_PAGES pequeño; ver tests/run_cache.sh)
+/*
+ * =================================================
  *
- * Fase 1: el nodo 0 llena un bloque de 8 MB (2048 páginas, muchas más que la caché) y los nodos
- *         1 y 2 lo leen completo dos veces. Las copias S más antiguas se descartan y se vuelven a
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
+/* cache_test: prueba del reemplazo por CACHE_MAX_PAGES y de PAGE_WRITEBACK.
+ * Uso: cache_test conf/dsm_cache.conf 3   (CACHE_MAX_PAGES pequeno; ver tests/run_cache.sh)
+ *
+ * Fase 1: el nodo 0 llena un bloque de 8 MB (2048 paginas, muchas mas que la cache) y los nodos
+ *         1 y 2 lo leen completo dos veces. Las copias S mas antiguas se descartan y se vuelven a
  *         pedir; el contenido debe ser siempre el correcto.
- * Fase 2: el nodo 1 escribe todo el bloque. Sus páginas M más antiguas se devuelven al nodo 0
- *         con PAGE_WRITEBACK; después los nodos 0 y 2 verifican lo que escribió.
- * Fase 3: el nodo 2 escribe 32 páginas (caben en su caché, así que quedan en M) y llama a
+ * Fase 2: el nodo 1 escribe todo el bloque. Sus paginas M mas antiguas se devuelven al nodo 0
+ *         con PAGE_WRITEBACK; despues los nodos 0 y 2 verifican lo que escribio.
+ * Fase 3: el nodo 2 escribe 32 paginas (caben en su cache, asi que quedan en M) y llama a
  *         dsm_finalize sin barrera final. El writeback de salida las devuelve al nodo 0, que las
- *         lee después de que el nodo 2 ya salió. Sin writeback, ese dato se perdería. */
+ *         lee despues de que el nodo 2 ya salio. Sin writeback, ese dato se perderia. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -36,7 +59,7 @@ int main(int argc, char **argv) {
     root_t *r = dsm_root();
     dsm_barrier(&r->bar, 3);
 
-    /* ---- fase 1: lectura de un bloque remoto mucho más grande que la caché ---- */
+    /* ---- fase 1: lectura de un bloque remoto mucho mas grande que la cache ---- */
     if (me == 0) {
         void *p;
         if ((rc = dsm_alloc(MB8, &p))) { printf("[nodo 0] dsm_alloc: %s\n", dsm_strerror(rc)); return 1; }
@@ -52,7 +75,7 @@ int main(int argc, char **argv) {
     }
     dsm_barrier(&r->bar, 3);
 
-    /* ---- fase 2: escrituras remotas que no caben en la caché ---- */
+    /* ---- fase 2: escrituras remotas que no caben en la cache ---- */
     if (me == 1) fill(w, words, 0x22222222);
     dsm_barrier(&r->bar, 3);
     if (me != 1) {
@@ -66,7 +89,7 @@ int main(int argc, char **argv) {
     uint32_t *tail = w + (MB8 - TAIL * ps) / 4; size_t tw = TAIL * ps / 4;
     if (me == 2) {
         fill(tail, tw, 0x33333333);
-        dsm_barrier(&r->bar, 3);   /* los demás saben que ya escribió */
+        dsm_barrier(&r->bar, 3);   /* los demas saben que ya escribio */
         printf("[nodo 2] fase 3: escribio %d paginas y sale sin barrera final\n", TAIL);
         printf("[nodo 2] %s\n", fails ? "RESULTADO: FALLO" : "RESULTADO: PASS");
         fflush(stdout);

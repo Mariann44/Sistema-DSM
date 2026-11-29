@@ -1,13 +1,36 @@
-/* sobel_serial.c: versión serial de referencia del filtro Sobel aplicado a un video.
+/*
+ * =================================================
  *
- * Origen: DanyEle/Sobel_Filter, Native_Sobel (Daniele Gadler), que a su vez toma parte del código
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
+/* sobel_serial.c: version serial de referencia del filtro Sobel aplicado a un video.
+ *
+ * Origen: DanyEle/Sobel_Filter, Native_Sobel (Daniele Gadler), que a su vez toma parte del codigo
  * de petermlm/SobelFilter. El main.c original procesa una sola imagen y queda en esta carpeta sin
  * cambios. image_operations.c y file_operations.c se usan sin modificar.
  *
  * Igual que el original, la entrada es RGB crudo (rgb24), pero con varios cuadros seguidos: es lo
  * que produce ffmpeg con -pix_fmt rgb24 -f rawvideo (ver tools/video_to_rgb.sh). Cada cuadro pasa
  * por los mismos pasos del original: rgb_to_gray, itConv con el kernel horizontal y el vertical,
- * y contour. La salida es escala de grises cruda, un byte por píxel y un cuadro tras otro.
+ * y contour. La salida es escala de grises cruda, un byte por pixel y un cuadro tras otro.
  *
  * Uso: sobel_serial <entrada.rgb> <ancho> <alto> <salida.gray> [-f max_cuadros] */
 #include <stdio.h>

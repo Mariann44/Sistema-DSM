@@ -1,7 +1,28 @@
 #!/bin/sh
-# Prueba del heartbeat con 3 nodos en esta máquina:
-#   1) se pausa el nodo 2 por 5 s  -> los demás lo marcan SUSPECT y luego vuelve a ALIVE
-#   2) se pausa el nodo 2 por 13 s -> los demás lo marcan SUSPECT y luego DOWN
+# =================================================
+#
+# Instituto Tecnologico de Costa Rica
+#
+# Campus Central Tecnologico Cartago
+#
+# Escuela de Ingenieria en Computacion
+#
+# IC-6600 Principios de Sistemas Operativos
+#
+# Prof. Ing. Esteban Arias Méndez, M.Sc.
+#
+# Proyecto #1 DSM
+#
+# Sebastián Guillén Guzmán: 2022123818
+# Valeria Mariann Marín Barquero: 2023396060
+#
+# II Semestre 30/11/26
+#
+# =================================================
+
+# Prueba del heartbeat con 3 nodos en esta maquina:
+#   1) se pausa el nodo 2 por 5 s  -> los demas lo marcan SUSPECT y luego vuelve a ALIVE
+#   2) se pausa el nodo 2 por 13 s -> los demas lo marcan SUSPECT y luego DOWN
 # Usa SUSPECT_AFTER_MS=3000 y HEARTBEAT_TIMEOUT_MS=10000 de conf/dsm_local.conf.
 CONF=${1:-conf/dsm_local.conf}; D=$(mktemp -d); DUR=32
 ./apps/idle_dsm "$CONF" $DUR > "$D/n0.log" 2>&1 & P0=$!; sleep 0.5

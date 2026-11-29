@@ -1,6 +1,27 @@
 #!/bin/sh
+# =================================================
+#
+# Instituto Tecnologico de Costa Rica
+#
+# Campus Central Tecnologico Cartago
+#
+# Escuela de Ingenieria en Computacion
+#
+# IC-6600 Principios de Sistemas Operativos
+#
+# Prof. Ing. Esteban Arias Méndez, M.Sc.
+#
+# Proyecto #1 DSM
+#
+# Sebastián Guillén Guzmán: 2022123818
+# Valeria Mariann Marín Barquero: 2023396060
+#
+# II Semestre 30/11/26
+#
+# =================================================
+
 # Prueba del reemplazo por CACHE_MAX_PAGES y de PAGE_WRITEBACK: 3 nodos con apps/cache_test y una
-# caché de 64 páginas (conf/dsm_cache.conf). Exige PASS en los 3 y que haya habido expulsiones.
+# cache de 64 paginas (conf/dsm_cache.conf). Exige PASS en los 3 y que haya habido expulsiones.
 CONF=${1:-conf/dsm_cache.conf}; D=$(mktemp -d)
 i=0; PIDS=""
 while [ $i -lt 3 ]; do

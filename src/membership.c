@@ -1,4 +1,27 @@
-/* membership.c - slot/puertos, unión de nodos, tabla de nodos y home_of(). */
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
+/* membership.c - slot/puertos, union de nodos, tabla de nodos y home_of(). */
 #include "internal.h"
 #include <ifaddrs.h>
 #include <netdb.h>
@@ -21,6 +44,8 @@ static int resolve(const char *host, uint32_t *ip) {
     return 0;
 }
 
+/* Revisa si una IP es de alguna interfaz de esta maquina. Asi el mismo archivo de configuracion
+ * sirve en todas las maquinas: cada nodo reconoce cual de las lineas NODE es la suya. */
 static int is_local_ip(uint32_t ip) {
     if ((ip >> 24) == 127) return 1;
     struct ifaddrs *ifa, *p; int found = 0;
@@ -32,6 +57,8 @@ static int is_local_ip(uint32_t ip) {
     return found;
 }
 
+/* El home de una pagina es el nodo cuyo slice la contiene. Los slices se reparten en orden de
+ * union, uno despues del otro, asi que basta con recorrer la tabla de nodos. */
 int home_of(uint32_t page) {
     int r = -1;
     pthread_mutex_lock(&G.nodes_mx);
@@ -53,7 +80,7 @@ static int listen_on(uint16_t port) {
     return -1;
 }
 
-/* Reconoce la máquina propia, escoge el slot (primer DATA_PORT libre) y abre el puerto de escucha. */
+/* Reconoce la maquina propia, escoge el slot (primer DATA_PORT libre) y abre el puerto de escucha. */
 int membership_start(void) {
     sem_init(&join_sem, 0, 1);
     for (int i = 0; i < G.cfg.n_hosts && my_host_idx < 0; i++) {
@@ -74,6 +101,8 @@ int membership_start(void) {
     return DSM_E_NET;
 }
 
+/* Fila propia de la tabla de nodos. Los cuatro puertos de un slot son consecutivos:
+ * datos, heartbeat, control y http. */
 static void fill_self(uint16_t id, uint32_t first, uint32_t num) {
     node_entry_t *n = &G.nodes[id];
     n->node_id = id; n->state = N_ALIVE; n->slot = G.slot; n->ipv4 = G.my_ip;
@@ -81,6 +110,7 @@ static void fill_self(uint16_t id, uint32_t first, uint32_t num) {
     n->ctl_port = n->data_port + 2; n->http_port = n->data_port + 3;
     n->first_page = first; n->num_pages = num; n->free_pages = num; n->os_pid = (uint32_t)getpid();
 }
+/* Una fila de la tabla en 32 bytes de red, para JOIN_ACK y NODE_JOINED. */
 static void wire_node(uint8_t *b, const node_entry_t *n) {
     put16(b, n->node_id); b[2] = n->state; b[3] = n->slot; put32(b + 4, n->ipv4);
     put16(b + 8, n->data_port); put16(b + 10, n->hb_port); put16(b + 12, n->ctl_port); put16(b + 14, n->http_port);
@@ -132,6 +162,9 @@ void membership_serve_join(int fd, const msg_header_t *h, const uint8_t *pl) {
         send_msg_fd(fd, NULL, MSG_JOIN_ACK, 0, h->request_id, 0, st, NULL, 0, NULL, 0);
         sem_post(&join_sem); return;
     }
+    /* El nuevo nodo ya tiene su rango: el siguiente libre despues del ultimo slice. En el JOIN_ACK
+     * le mandamos la tabla completa de nodos y la de asignaciones, para que arranque con la misma
+     * vision del cluster que los demas. */
     pager_update_self_free();                    /* la fila propia viaja en JOIN_ACK con el valor real */
     size_t ack_cap = 12 + (size_t)NODE_WIRE_LEN * MAX_NODES_HARD + (size_t)ALLOC_WIRE_LEN * MAX_ALLOCS;
     uint8_t *ack = malloc(ack_cap);
@@ -152,7 +185,7 @@ void membership_serve_join(int fd, const msg_header_t *h, const uint8_t *pl) {
     for (int i = 0; i < na; i++, off += ALLOC_WIRE_LEN) alloc_wire(ack + off, &snap[i]);
     send_msg_node(id, MSG_JOIN_ACK, 0, h->request_id, 0, DSM_OK, ack, off, NULL, 0);
     free(ack); free(snap);
-    for (int i = 0; i < n; i++)               /* avisa a los demás (no al contacto ni al nuevo) */
+    for (int i = 0; i < n; i++)               /* avisa a los demas (no al contacto ni al nuevo) */
         if (i != id && i != G.me) send_msg_node(i, MSG_NODE_JOINED, 0, 0, 0, DSM_OK, joined, NODE_WIRE_LEN, NULL, 0);
     LOG(LOG_INFO, "nodo %u se unió (páginas %u..%u)", id, G.nodes[id].first_page, G.nodes[id].first_page + mem_pages - 1);
     sem_post(&join_sem);
@@ -179,7 +212,7 @@ void membership_on_join_ack(int fd, const msg_header_t *h, const uint8_t *pl, ui
         alloc_entry_t a; alloc_unwire(pl + 12 + NODE_WIRE_LEN * n + ALLOC_WIRE_LEN * i, &a);
         alloc_table_add(&a);
     }
-    pager_init_slice(first, num);                /* antes de que nadie pueda pedirnos páginas */
+    pager_init_slice(first, num);                /* antes de que nadie pueda pedirnos paginas */
 }
 
 int membership_join(void) {
@@ -192,6 +225,9 @@ int membership_join(void) {
         LOG(LOG_INFO, "fundador del clúster (slot 0), %u páginas", mem_pages);
         return DSM_OK;
     }
+    /* No es fundador: busca un contacto. Prueba cada maquina de la lista y cada slot hasta que uno
+     * acepte la conexion, le envia JOIN_REQUEST y espera el JOIN_ACK. Si el contacto rechaza (por
+     * ejemplo por un config_hash distinto) se devuelve ese error de una vez. */
     uint8_t req[JOIN_REQ_LEN];
     put64(req, G.cfg.config_hash); put32(req + 8, G.my_ip);
     put16(req + 12, G.cfg.port_base + 4 * G.slot); put16(req + 14, G.cfg.port_base + 4 * G.slot + 1);
@@ -222,7 +258,7 @@ int membership_join(void) {
     }
     if (contact < 0) return rc;
     (void)cfd;
-    /* Conexión directa con los demás nodos (el que se une después abre la conexión). */
+    /* Conexion directa con los demas nodos (el que se une despues abre la conexion). */
     for (int i = 0; i < G.n_nodes; i++) {
         pthread_mutex_lock(&G.nodes_mx);
         node_entry_t n = G.nodes[i]; int has_fd = G.nodes[i].data_fd >= 0;
@@ -245,6 +281,8 @@ void membership_on_leave(int src) {
     waiter_fail_node(src); sync_node_down(src); alloc_node_down(src);
     LOG(LOG_INFO, "nodo %d salió del clúster", src);
 }
+/* Si la conexion de datos con un nodo se cierra sin que haya avisado NODE_LEAVE, se considera
+ * caido: ya no hay forma de pedirle paginas ni de que responda. */
 void membership_on_conn_closed(int fd) {
     int dead = -1;
     pthread_mutex_lock(&G.nodes_mx);

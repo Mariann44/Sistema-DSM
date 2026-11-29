@@ -1,13 +1,36 @@
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
 /* sync.c - locks (LOCK_ACQUIRE / GRANT / RELEASE) y barreras (BARRIER_ENTER / RELEASE).
  *
  * Un dsm_lock_t o dsm_barrier_t vive dentro de la memoria DSM, pero su estado no: lo guarda
- * el "administrador", que es el home de la página donde está guardado. Así tomar un lock o
- * entrar a una barrera no mueve la página entre nodos.
+ * el "administrador", que es el home de la pagina donde esta guardado. Asi tomar un lock o
+ * entrar a una barrera no mueve la pagina entre nodos.
  *
- * Los mensajes del administrador son de hoja: el hilo de red los atiende en línea y nunca
- * espera a otro nodo, solo encola, cuenta o responde. El que pide sí espera (en su waiter_t).
- * Con MSI, lo que el dueño escribió antes de dsm_unlock ya es visible para el siguiente,
- * porque cada escritura invalida las demás copias antes de completarse.
+ * Los mensajes del administrador son de hoja: el hilo de red los atiende en linea y nunca
+ * espera a otro nodo, solo encola, cuenta o responde. El que pide si espera (en su waiter_t).
+ * Con MSI, lo que el dueno escribio antes de dsm_unlock ya es visible para el siguiente,
+ * porque cada escritura invalida las demas copias antes de completarse.
  */
 #include "internal.h"
 
@@ -20,7 +43,7 @@
 typedef struct { uint16_t node, reserved; uint32_t request_id; } lock_req_t;   /* 8 bytes */
 typedef struct {
     uint32_t page_id, offset;
-    lock_req_t holder;              /* node = NO_NODE si está libre */
+    lock_req_t holder;              /* node = NO_NODE si esta libre */
     uint16_t head, count;           /* cola circular */
     uint32_t in_use;
     lock_req_t queue[LOCK_QUEUE];
@@ -39,16 +62,18 @@ typedef struct {
     uint32_t page_id, offset;
     uint32_t count;                 /* participantes esperados; lo fija la primera llegada */
     uint32_t arrived;
-    uint32_t generation;            /* sube en cada liberación; permite reutilizar la barrera */
+    uint32_t generation;            /* sube en cada liberacion; permite reutilizar la barrera */
     uint32_t in_use;
     lock_req_t waiting[BARRIER_MAX];
 } barrier_entry_t;                  /* 536 bytes */
 
 static barrier_entry_t barriers[MAX_BARRIERS];
 
-/* Respuesta pendiente de enviar: se arma con locks_mx tomado y se envía después de soltarlo. */
+/* Respuesta pendiente de enviar: se arma con locks_mx tomado y se envia despues de soltarlo. */
 typedef struct { lock_req_t to; uint32_t page_id, offset; int status; } grant_t;
 
+/* Tabla hash con sondeo lineal. La clave es (pagina, desplazamiento): eso identifica el lock sin
+ * importar desde que nodo se use, porque la direccion es la misma en todos. */
 static lock_entry_t *find_entry(uint32_t page, uint32_t off, int create) {
     uint32_t h = (page * 2654435761u ^ off * 40503u) % MAX_LOCKS;
     for (int i = 0; i < MAX_LOCKS; i++) {
@@ -64,7 +89,7 @@ static lock_entry_t *find_entry(uint32_t page, uint32_t off, int create) {
     return NULL;   /* tabla llena */
 }
 
-/* Envía una respuesta (LOCK_GRANT o BARRIER_RELEASE) a quien la pidió. */
+/* Envia una respuesta (LOCK_GRANT o BARRIER_RELEASE) a quien la pidio. */
 static void send_reply(int type, lock_req_t to, uint32_t page, const uint8_t *pl, uint32_t len, int status) {
     if (to.node == G.me) {   /* el solicitante es este mismo nodo: sin red */
         msg_header_t fake = { .type = (uint8_t)type, .src_node = G.me, .request_id = to.request_id,
@@ -97,7 +122,7 @@ static void manager_acquire(uint16_t node, uint32_t rid, uint32_t page, uint32_t
     if (!e) { g.status = DSM_E_NOMEM; send = 1; LOG(LOG_ERROR, "tabla de locks llena (MAX_LOCKS=%d)", MAX_LOCKS); }
     else if (e->holder.node == NO_NODE) { e->holder = g.to; send = 1; }
     else if (e->count == LOCK_QUEUE) { g.status = DSM_E_NOMEM; send = 1; LOG(LOG_WARN, "cola del lock %u+%u llena", page, off); }
-    else e->queue[(e->head + e->count++) % LOCK_QUEUE] = g.to;   /* se concede al soltarlo el dueño */
+    else e->queue[(e->head + e->count++) % LOCK_QUEUE] = g.to;   /* se concede al soltarlo el dueno */
     pthread_mutex_unlock(&locks_mx);
     if (send) send_grant(&g);
 }
@@ -129,7 +154,7 @@ void sync_on_release(const msg_header_t *h, const uint8_t *pl, uint32_t len) {
     manager_release(h->src_node, h->page_id, get32(pl));
 }
 
-/* Un nodo cayó: se saca de las colas; si tenía un lock, pasa al siguiente con DSM_E_NODE_DOWN
+/* Un nodo cayo: se saca de las colas; si tenia un lock, pasa al siguiente con DSM_E_NODE_DOWN
  * para avisarle que los datos protegidos pueden haber quedado a medias. */
 void sync_node_down(int node) {
     grant_t *gs = malloc(sizeof(grant_t) * (MAX_LOCKS + MAX_BARRIERS * BARRIER_MAX)); int ng = 0;
@@ -147,7 +172,7 @@ void sync_node_down(int node) {
         if (e->holder.node == node && pass_next(e, &gs[ng], DSM_E_NODE_DOWN)) ng++;
     }
     int first_barrier = ng;
-    /* Barreras: no se sabe si el nodo caído iba a llegar, así que toda barrera con alguien
+    /* Barreras: no se sabe si el nodo caido iba a llegar, asi que toda barrera con alguien
      * esperando se libera con DSM_E_NODE_DOWN en vez de quedar trabada para siempre. */
     for (int i = 0; i < MAX_BARRIERS; i++) {
         barrier_entry_t *b = &barriers[i];
@@ -223,6 +248,8 @@ static int lock_addr(const void *p, uint32_t *page, uint32_t *off) {   /* sirve 
     return DSM_OK;
 }
 
+/* dsm_lock: busca el administrador (home de la pagina del lock), le envia LOCK_ACQUIRE y espera
+ * el LOCK_GRANT. Si el administrador es este mismo nodo se llama directo, sin red. */
 int dsm_lock(dsm_lock_t *l) {
     uint32_t page, off; int rc;
     if ((rc = lock_addr(l, &page, &off))) return rc;
@@ -233,9 +260,9 @@ int dsm_lock(dsm_lock_t *l) {
     if (!w) return DSM_E_NOMEM;
     if (mgr == G.me) manager_acquire(G.me, w->request_id, page, off);
     else if ((rc = send_msg_node(mgr, MSG_LOCK_ACQUIRE, 0, w->request_id, page, 0, ob, 4, NULL, 0))) { waiter_put(w); return rc; }
-    /* Sin límite de tiempo mientras el administrador siga vivo: si cae, waiter_fail_node despierta. */
+    /* Sin limite de tiempo mientras el administrador siga vivo: si cae, waiter_fail_node despierta. */
     while ((rc = waiter_wait(w, 1000)) == DSM_E_TIMEOUT && G.inited) ;
-    int granted = (rc == DSM_OK && w->reply_len == 4);   /* llegó un LOCK_GRANT (con o sin aviso) */
+    int granted = (rc == DSM_OK && w->reply_len == 4);   /* llego un LOCK_GRANT (con o sin aviso) */
     if (rc == DSM_OK) rc = w->status;
     waiter_put(w);
     if (granted && (rc == DSM_OK || rc == DSM_E_NODE_DOWN)) {
@@ -260,6 +287,8 @@ int dsm_unlock(dsm_lock_t *l) {
     return send_msg_node(mgr, MSG_LOCK_RELEASE, 0, 0, page, 0, ob, 4, NULL, 0);
 }
 
+/* dsm_barrier: cada nodo avisa que llego y espera; el administrador responde a todos juntos
+ * cuando llega el ultimo, y la barrera queda lista para volver a usarse. */
 int dsm_barrier(dsm_barrier_t *b, uint32_t count) {
     uint32_t page, off; int rc;
     if ((rc = lock_addr(b, &page, &off))) return rc;
@@ -271,7 +300,7 @@ int dsm_barrier(dsm_barrier_t *b, uint32_t count) {
     if (!w) return DSM_E_NOMEM;
     if (mgr == G.me) manager_barrier_enter((lock_req_t){ G.me, 0, w->request_id }, page, off, count);
     else if ((rc = send_msg_node(mgr, MSG_BARRIER_ENTER, 0, w->request_id, page, 0, pl, 8, NULL, 0))) { waiter_put(w); return rc; }
-    while ((rc = waiter_wait(w, 1000)) == DSM_E_TIMEOUT && G.inited) ;   /* sin límite, como dsm_lock */
+    while ((rc = waiter_wait(w, 1000)) == DSM_E_TIMEOUT && G.inited) ;   /* sin limite, como dsm_lock */
     if (rc == DSM_OK) rc = w->status;
     waiter_put(w);
     return rc;

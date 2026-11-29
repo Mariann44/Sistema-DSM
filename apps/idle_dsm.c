@@ -1,9 +1,32 @@
-/* idle_dsm: nodo que solo se une al clúster y se queda vivo un tiempo, para probar el
- * heartbeat, la detección de fallas y las consultas de dsmctl.
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
+/* idle_dsm: nodo que solo se une al cluster y se queda vivo un tiempo, para probar el
+ * heartbeat, la deteccion de fallas y las consultas de dsmctl.
  * Uso: idle_dsm dsm.conf <segundos> [kb1,kb2,...]
- * El tercer argumento (opcional) hace una dsm_alloc por cada tamaño en KB y escribe en ella,
+ * El tercer argumento (opcional) hace una dsm_alloc por cada tamano en KB y escribe en ella,
  * para que `dsmctl ... procs` y `pages` muestren asignaciones de este proceso.
- * Cada segundo imprime cuántos nodos ve vivos (ALIVE o SUSPECT); las transiciones
+ * Cada segundo imprime cuantos nodos ve vivos (ALIVE o SUSPECT); las transiciones
  * ALIVE -> SUSPECT -> DOWN las registra la biblioteca en stderr. */
 #include <stdio.h>
 #include <stdlib.h>

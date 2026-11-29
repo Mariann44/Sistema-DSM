@@ -1,4 +1,27 @@
-/* config.c - lectura y validación de dsm.conf (formato CLAVE=valor). */
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
+/* config.c - lectura y validacion de dsm.conf (formato CLAVE=valor). */
 #include "internal.h"
 #include <ctype.h>
 #include <limits.h>
@@ -6,6 +29,7 @@
 typedef enum { T_U32, T_U16, T_U8, T_HEX64, T_STR, T_NODE } ktype;
 typedef struct { const char *name; ktype t; void *dst; uint64_t lo, hi; } key_t_;
 
+/* FNV-1a de 64 bits: un hash simple, suficiente para comparar configuraciones (no es criptografico). */
 static uint64_t fnv1a(uint64_t h, const char *s) {
     for (; *s; s++) { h ^= (uint8_t)*s; h *= 1099511628211ULL; }
     return h;
@@ -25,6 +49,8 @@ int config_load(const char *path, dsm_config_t *c) {
     c->join_timeout_ms = 15000; c->request_timeout_ms = 2000; c->max_retries = 5;
     strcpy(c->log_level, "info");
 
+    /* Claves validas con su tipo y su rango. Una clave desconocida o un valor fuera de rango detienen
+     * la carga: es mejor fallar al arrancar que comportarse distinto a los demas nodos despues. */
     key_t_ keys[] = {
         {"PAGE_SIZE", T_U32, &c->page_size, 4096, 65536},
         {"NODE_MEM_MB", T_U32, &c->node_mem_mb, 1, 4096},
@@ -54,11 +80,16 @@ int config_load(const char *path, dsm_config_t *c) {
     char line[256]; int ln = 0, rc = DSM_OK;
     while (fgets(line, sizeof line, f)) {
         ln++;
+        /* Se quitan los espacios al final de la linea y alrededor del '='. Un espacio invisible
+         * despues de una IP hacia que esa linea NODE no coincidiera con la maquina. */
         line[strcspn(line, "\r\n")] = 0;
+        for (size_t L = strlen(line); L && isspace((unsigned char)line[L - 1]); ) line[--L] = 0;
         if (!line[0] || line[0] == '#') continue;
         char *eq = strchr(line, '=');
         if (!eq || eq == line) { rc = fail(path, ln, "se esperaba CLAVE=valor"); break; }
-        *eq = 0; const char *k = line, *v = eq + 1;
+        *eq = 0; char *k = line, *v = eq + 1;
+        for (char *t = eq - 1; t > k && isspace((unsigned char)*t); t--) *t = 0;
+        while (isspace((unsigned char)*v)) v++;
         int i; for (i = 0; i < nk && strcmp(k, keys[i].name); i++) ;
         if (i == nk) { rc = fail(path, ln, "clave desconocida"); break; }
         if (seen[i] && keys[i].t != T_NODE) { rc = fail(path, ln, "clave repetida"); break; }
@@ -84,6 +115,7 @@ int config_load(const char *path, dsm_config_t *c) {
     fclose(f);
     if (rc) return rc;
 
+    /* Validaciones que relacionan varias claves entre si. */
     long sys_ps = sysconf(_SC_PAGESIZE);
     if (c->n_hosts < 1) return fail(path, 0, "falta al menos un NODE");
     if (c->page_size & (c->page_size - 1)) return fail(path, 0, "PAGE_SIZE debe ser potencia de 2");
@@ -100,7 +132,10 @@ int config_load(const char *path, dsm_config_t *c) {
     else if (!strcmp(c->log_level, "debug")) c->log_lvl = LOG_DEBUG;
     else return fail(path, 0, "LOG_LEVEL inválido");
 
-    /* config_hash: FNV-1a 64 de las claves marcadas "Sí", ordenadas alfabéticamente. */
+    /* Solo entran las claves que tienen que ser iguales en todas las maquinas: direccion base, tamano
+     * de pagina, lista de nodos, puertos y tiempos del heartbeat. CACHE_MAX_PAGES o LOG_LEVEL pueden
+     * variar entre maquinas sin problema. El nodo que se une manda este valor y el contacto lo compara.
+     * config_hash: FNV-1a 64 de las claves marcadas "Si", ordenadas alfabeticamente. */
     char buf[2048], t[96]; buf[0] = 0;
 #define ADD(k, fmt, val) do { snprintf(t, sizeof t, k "=" fmt "\n", val); strcat(buf, t); } while (0)
     ADD("GLOBAL_BASE_ADDR", "%llu", (unsigned long long)c->base_addr);

@@ -1,4 +1,27 @@
-/* dsm.h - API pública del DSM. */
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
+/* dsm.h - API publica del DSM. */
 #ifndef DSM_H
 #define DSM_H
 #include <stddef.h>
@@ -8,6 +31,8 @@ typedef uint16_t dsm_node_t;
 typedef uint32_t dsm_pid_t;
 typedef uint32_t dsm_page_t;
 typedef uint64_t dsm_alloc_id_t;
+/* Un lock o una barrera son 8 bytes que la aplicacion pone dentro de la memoria DSM (por ejemplo
+ * en dsm_root). Lo que cuenta es su direccion: el home de esa pagina administra su estado. */
 typedef struct { uint64_t opaque; } dsm_lock_t;
 typedef struct { uint64_t opaque; } dsm_barrier_t;
 typedef enum { DSM_LOCAL = 0, DSM_GLOBAL = 1 } dsm_scope_t;
@@ -19,6 +44,7 @@ typedef struct {
     uint32_t pages_owned, pages_allocated, pages_cached, reserved;
 } dsm_stats_t; /* 96 bytes */
 
+/* Todas las funciones devuelven DSM_OK o uno de estos codigos negativos; dsm_strerror da el texto. */
 #define DSM_OK                0
 #define DSM_E_INVAL          -1
 #define DSM_E_NOT_INIT       -2
@@ -34,8 +60,10 @@ typedef struct {
 #define DSM_E_PERM          -12
 #define DSM_E_MISMATCH      -13
 #define DSM_E_BAD_MSG       -14
-#define DSM_E_NOT_IMPL      -15  /* extensión de la base: función aún sin implementar */
+#define DSM_E_NOT_IMPL      -15  /* extension de la base: funcion aun sin implementar */
 
+/* Uso tipico: dsm_init, dsm_alloc (y dsm_root para compartir los punteros con los demas nodos),
+ * trabajo coordinado con dsm_lock y dsm_barrier, y dsm_finalize al terminar. */
 int dsm_init(const char *config_path);
 int dsm_finalize(void);
 int dsm_alloc(size_t size, void **out_ptr);

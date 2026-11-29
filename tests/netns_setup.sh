@@ -1,7 +1,28 @@
 #!/bin/sh
-# Crea dos "máquinas" en un solo Linux: los espacios de nombres de red hostA (10.10.0.1) y hostB
-# (10.10.0.2), unidos por un par veth. Cada nodo corre con la red de una de ellas, así que el
-# tráfico entre nodos de distinta máquina pasa por una interfaz real y no por 127.0.0.1.
+# =================================================
+#
+# Instituto Tecnologico de Costa Rica
+#
+# Campus Central Tecnologico Cartago
+#
+# Escuela de Ingenieria en Computacion
+#
+# IC-6600 Principios de Sistemas Operativos
+#
+# Prof. Ing. Esteban Arias Méndez, M.Sc.
+#
+# Proyecto #1 DSM
+#
+# Sebastián Guillén Guzmán: 2022123818
+# Valeria Mariann Marín Barquero: 2023396060
+#
+# II Semestre 30/11/26
+#
+# =================================================
+
+# Crea dos "maquinas" en un solo Linux: los espacios de nombres de red hostA (10.10.0.1) y hostB
+# (10.10.0.2), unidos por un par veth. Cada nodo corre con la red de una de ellas, asi que el
+# trafico entre nodos de distinta maquina pasa por una interfaz real y no por 127.0.0.1.
 # Uso: sudo tests/netns_setup.sh [retardo]     (p. ej. "2ms" agrega latencia en cada sentido)
 #      sudo tests/netns_setup.sh borrar
 set -e

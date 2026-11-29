@@ -1,10 +1,33 @@
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
 /* ctl.c - hilo de control (CTL_PORT).
- * Atiende comandos de texto, uno por línea:
+ * Atiende comandos de texto, uno por linea:
  *   - nodes
  *   - stats [local|global]
  *   - pages [global]
  *   - procs [detail]
- * Responde con tablas formateadas con encabezados y columnas, y termina con una línea vacía.
+ * Responde con tablas formateadas con encabezados y columnas, y termina con una linea vacia.
  */
 #include "internal.h"
 #include <ctype.h>
@@ -168,7 +191,7 @@ static void ctl_cmd_pages(FILE *fp, const char *arg) {
             char owner_str[16];
             if (owner_id >= 0) snprintf(owner_str, sizeof owner_str, "%d", owner_id);
             else snprintf(owner_str, sizeof owner_str, "-");
-            /* Proceso dueño y posición de la página dentro de su asignación (tabla replicada). */
+            /* Proceso dueno y posicion de la pagina dentro de su asignacion (tabla replicada). */
             char aid[24] = "-", pid_str[16] = "-", seq_str[16] = "-";
             alloc_entry_t a;
             if (alloc_table_find(p, &a)) {
@@ -190,9 +213,9 @@ static void ctl_cmd_pages(FILE *fp, const char *arg) {
 }
 
 /* procs [detail]
- * 1) Un renglón por proceso (cada nodo es un proceso que enlaza libdsm)
- * 2) Las asignaciones de cada proceso en orden de creación, con el rango de seq y el rango de page_id global que le corresponde, partido por home.
- * 3) Con "detail": una fila por página, en orden de seq. */
+ * 1) Un renglon por proceso (cada nodo es un proceso que enlaza libdsm)
+ * 2) Las asignaciones de cada proceso en orden de creacion, con el rango de seq y el rango de page_id global que le corresponde, partido por home.
+ * 3) Con "detail": una fila por pagina, en orden de seq. */
 static void ctl_cmd_procs(FILE *fp, const char *arg) {
     int detail = arg && (strcasecmp(arg, "detail") == 0 || strcasecmp(arg, "detalle") == 0);
     node_entry_t *nt = malloc(sizeof(node_entry_t) * MAX_NODES_HARD);
@@ -227,8 +250,8 @@ static void ctl_cmd_procs(FILE *fp, const char *arg) {
         uint32_t os_pid = an < nn && nt[an].os_pid ? nt[an].os_pid : (a->dsm_pid & 0xFFFF);
         char aid[24]; fmt_alloc_id(aid, sizeof aid, a->alloc_id);
         if (a->first_page == 0) strncat(aid, " raiz", sizeof aid - strlen(aid) - 1);
-        /* Una fila por tramo de la asignación que vive en el mismo home (siempre un tramo;
-         * con dsm_alloc distribuido una asignación podrá abarcar varios slices). */
+        /* Una fila por tramo de la asignacion que vive en el mismo home (siempre un tramo;
+         * con dsm_alloc distribuido una asignacion podra abarcar varios slices). */
         uint32_t end = a->first_page + a->num_pages, p = a->first_page; int first_row = 1;
         while (p < end) {
             int h = snap_home_of(nt, nn, p);
@@ -269,6 +292,9 @@ static void ctl_cmd_procs(FILE *fp, const char *arg) {
     fprintf(fp, "\n");
 }
 
+/* Atiende una conexion de dsmctl: lee comandos de texto linea por linea y responde con tablas.
+ * Se usan dos FILE* sobre el mismo socket (uno para leer y otro para escribir) para poder usar
+ * fgets y fprintf. */
 static void handle_client(int cfd) {
     int one = 1;
     setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
@@ -313,6 +339,8 @@ static void handle_client(int cfd) {
     fclose(wfp);
 }
 
+/* Hilo de control: espera conexiones en CTL_PORT y las atiende de a una. Las consultas son
+ * cortas, asi que no hace falta un hilo por cliente. */
 static void *ctl_main(void *arg) {
     (void)arg;
     while (G.ctl_running) {

@@ -1,9 +1,36 @@
-/* dsm.c - API pública: inicialización/cierre, asignación, consultas. */
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
+/* dsm.c - API publica: inicializacion/cierre, asignacion, consultas. */
 #include "internal.h"
 #include <signal.h>
 
 dsm_ctx_t G;
 
+/* Orden de arranque: primero la configuracion, despues la memoria (pager_init deja listo el
+ * manejador de SIGSEGV), luego el puerto propio (membership_start), los hilos de red, la union
+ * al cluster y al final el heartbeat y el hilo de control. Si algo falla a medio camino se
+ * detiene lo que ya estaba corriendo para no dejar hilos sueltos. */
 int dsm_init(const char *config_path) {
     if (G.inited) return DSM_E_ALREADY_INIT;
     if (!config_path) return DSM_E_INVAL;
@@ -16,7 +43,10 @@ int dsm_init(const char *config_path) {
     }
     G.listen_fd = G.hb_listen_fd = -1;
     for (int i = 0; i < MAX_WAITERS; i++) sem_init(&G.waiters[i].sem, 0, 0);
+    /* Si otro nodo cierra la conexion mientras le escribimos, send() generaria SIGPIPE y mataria
+     * el proceso. Preferimos recibir el error y tratar al nodo como caido. */
     signal(SIGPIPE, SIG_IGN);
+    /* Cantidad de paginas del espacio global: todo lo que cabe en MAX_GLOBAL_MB. */
     G.max_pages = ((size_t)G.cfg.max_global_mb << 20) / G.cfg.page_size;
     if ((rc = pager_init())) return rc;
     if ((rc = membership_start())) return rc;
@@ -28,12 +58,14 @@ int dsm_init(const char *config_path) {
     return DSM_OK;
 }
 
+/* Salida ordenada: devolver a su home lo que tenemos modificado de otros nodos, avisar con
+ * NODE_LEAVE y esperar un momento para que el aviso salga antes de cerrar los sockets. */
 int dsm_finalize(void) {
     if (!G.inited) return DSM_E_NOT_INIT;
-    pager_writeback_all();   /* PAGE_WRITEBACK: las páginas remotas en M vuelven a su home */
+    pager_writeback_all();   /* PAGE_WRITEBACK: las paginas remotas en M vuelven a su home */
     membership_broadcast(MSG_NODE_LEAVE);
     usleep(100000);
-    pager_wait_reclaim();    /* recuperaciones de nodos que salieron antes y aún corren */
+    pager_wait_reclaim();    /* recuperaciones de nodos que salieron antes y aun corren */
     ctl_stop(); heartbeat_stop(); net_stop(); pager_shutdown();
     G.inited = 0;
     return DSM_OK;
@@ -50,6 +82,8 @@ int dsm_free(void *ptr) {
 }
 void *dsm_root(void) { return G.inited ? (void *)G.app : NULL; }
 
+/* Trae por adelantado las paginas de un rango tocando cada una. Se usa un acceso normal y no una
+ * llamada al sistema porque dentro de read()/write() el kernel no genera SIGSEGV: devuelve EFAULT. */
 int dsm_prefetch(void *ptr, size_t len, int for_write) {
     if (!G.inited) return DSM_E_NOT_INIT;
     uintptr_t a = (uintptr_t)ptr, base = (uintptr_t)G.app;
@@ -63,6 +97,7 @@ int dsm_prefetch(void *ptr, size_t len, int for_write) {
 }
 
 dsm_node_t dsm_node_id(void) { return G.me; }
+/* Cuenta los nodos activos. SUSPECT todavia cuenta porque puede volver a latir. */
 int dsm_num_nodes(void) {
     int n = 0;
     pthread_mutex_lock(&G.nodes_mx);
@@ -74,7 +109,7 @@ size_t dsm_page_size(void) { return G.cfg.page_size; }
 
 /* dsm_lock / dsm_unlock / dsm_barrier: ver sync.c */
 
-/* Llena las estadísticas locales; no es static para que ctl.c u otros módulos puedan usarla si se requiere */
+/* Llena las estadisticas locales; no es static para que ctl.c u otros modulos puedan usarla si se requiere */
 void fill_local_stats(dsm_stats_t *o) {
     memset(o, 0, sizeof *o);
     o->read_faults = G.st.read_faults;
@@ -89,6 +124,7 @@ void fill_local_stats(dsm_stats_t *o) {
     o->messages_sent = G.st.msgs_sent;
     o->pages_owned = G.slice_num;
     o->pages_allocated = G.slice_num - pager_free_pages();
+    /* pages_cached: paginas de otros homes que este nodo tiene validas ahora mismo (en S o en M). */
     for (uint32_t p = 0; p < G.max_pages; p++) {
         if ((p < G.slice_first || p >= G.slice_first + G.slice_num) &&
             (G.pages[p].state == PG_S || G.pages[p].state == PG_M)) {
@@ -97,6 +133,8 @@ void fill_local_stats(dsm_stats_t *o) {
     }
 }
 
+/* Las estadisticas viajan como 96 bytes en orden de red, campo por campo, para no depender del
+ * relleno de la estructura ni del orden de bytes de cada maquina. */
 static void stats_to_wire(const dsm_stats_t *s, uint8_t buf[96]) {
     put64(buf + 0,  s->read_faults);
     put64(buf + 8,  s->write_faults);
@@ -131,7 +169,7 @@ static void wire_to_stats(const uint8_t buf[96], dsm_stats_t *s) {
     s->reserved              = get32(buf + 92);
 }
 
-/* Manejador de mensaje de hoja MSG_STATS_REQUEST: se atiende en línea por el hilo de red sin bloquear */
+/* Manejador de mensaje de hoja MSG_STATS_REQUEST: se atiende en linea por el hilo de red sin bloquear */
 void stats_on_request(const msg_header_t *h) {
     dsm_stats_t st;
     fill_local_stats(&st);
@@ -151,7 +189,7 @@ int dsm_get_stats(dsm_scope_t scope, dsm_stats_t *o) {
 
     if (scope != DSM_GLOBAL) return DSM_E_INVAL;
 
-    /* DSM_GLOBAL: recolectar estadísticas de todos los nodos activos en el clúster */
+    /* DSM_GLOBAL: recolectar estadisticas de todos los nodos activos en el cluster */
     dsm_stats_t sum;
     fill_local_stats(&sum);
 
@@ -169,7 +207,9 @@ int dsm_get_stats(dsm_scope_t scope, dsm_stats_t *o) {
     }
     pthread_mutex_unlock(&G.nodes_mx);
 
-    /* Consultar cada nodo remoto con un waiter_t y reply_buf */
+    /* Se pregunta a un nodo a la vez. Con pocos nodos alcanza y el manejo de errores queda simple:
+     * si uno no responde se devuelve el error en vez de un total incompleto. Cada consulta usa un
+     * waiter_t y la respuesta llega en reply_buf. */
     for (int t = 0; t < n_targets; t++) {
         int node = targets[t];
         uint8_t wire_buf[96];

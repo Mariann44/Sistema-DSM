@@ -1,3 +1,26 @@
+/*
+ * =================================================
+ *
+ * Instituto Tecnologico de Costa Rica
+ *
+ * Campus Central Tecnologico Cartago
+ *
+ * Escuela de Ingenieria en Computacion
+ *
+ * IC-6600 Principios de Sistemas Operativos
+ *
+ * Prof. Ing. Esteban Arias Méndez, M.Sc.
+ *
+ * Proyecto #1 DSM
+ *
+ * Sebastián Guillén Guzmán: 2022123818
+ * Valeria Mariann Marín Barquero: 2023396060
+ *
+ * II Semestre 30/11/26
+ *
+ * =================================================
+ */
+
 /* net.c - sockets TCP, hilo de red (listener), hilos de servicio y waiters. */
 #include "internal.h"
 #include <poll.h>
@@ -10,7 +33,10 @@
 #define MAX_CONNS 160
 #define QCAP 1024
 
-/* ---------- envío ---------- */
+/* ---------- envio ---------- */
+/* Arma el mensaje completo (encabezado y dos partes opcionales) en un buffer y lo envia con el
+ * mutex de la conexion tomado, asi dos hilos que le escriben al mismo nodo no mezclan sus bytes.
+ * Las dos partes permiten mandar, por ejemplo, la version y la pagina sin juntarlas antes. */
 int send_msg_fd(int fd, pthread_mutex_t *mx, int type, int flags, uint32_t rid, uint32_t page,
                 int status, const void *a, uint32_t alen, const void *b, uint32_t blen) {
     size_t total = sizeof(msg_header_t) + alen + blen;
@@ -46,6 +72,7 @@ int send_msg_node(int node, int type, int flags, uint32_t rid, uint32_t page, in
     return send_msg_fd(fd, &G.nodes[node].send_lock, type, flags, rid, page, status, a, alen, b, blen);
 }
 
+/* recv puede devolver menos bytes de los pedidos; se repite hasta completar n. */
 static int recv_all(int fd, void *buf, size_t n) {
     uint8_t *p = buf;
     while (n) {
@@ -58,6 +85,8 @@ static int recv_all(int fd, void *buf, size_t n) {
 }
 
 /* ---------- waiters ---------- */
+/* Toma un waiter libre y le da un request_id nuevo. El sem_trywait limpia un sem_post que haya
+ * quedado de un uso anterior, por ejemplo una respuesta que llego justo despues del timeout. */
 waiter_t *waiter_get(int kind, int dst, uint32_t page, void *buf, uint32_t cap, uint16_t acks) {
     pthread_mutex_lock(&G.waiters_mx);
     for (int i = 0; i < MAX_WAITERS; i++) {
@@ -76,6 +105,7 @@ waiter_t *waiter_get(int kind, int dst, uint32_t page, void *buf, uint32_t cap, 
 void waiter_put(waiter_t *w) {
     pthread_mutex_lock(&G.waiters_mx); w->in_use = 0; pthread_mutex_unlock(&G.waiters_mx);
 }
+/* sem_timedwait mide el plazo con CLOCK_REALTIME, por eso se calcula con ese reloj. */
 int waiter_wait(waiter_t *w, uint32_t ms) {
     struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
     ts.tv_sec += ms / 1000; ts.tv_nsec += (long)(ms % 1000) * 1000000L;
@@ -84,13 +114,13 @@ int waiter_wait(waiter_t *w, uint32_t ms) {
     while ((r = sem_timedwait(&w->sem, &ts)) < 0 && errno == EINTR) ;
     return r == 0 ? DSM_OK : DSM_E_TIMEOUT;
 }
-/* Una respuesta cuyo request_id no corresponde a ningún waiter se descarta (respuesta tardía). */
+/* Una respuesta cuyo request_id no corresponde a ningun waiter se descarta (respuesta tardia). */
 void waiter_complete(const msg_header_t *h, const uint8_t *pl, uint32_t len) {
     pthread_mutex_lock(&G.waiters_mx);
     for (int i = 0; i < MAX_WAITERS; i++) {
         waiter_t *w = &G.waiters[i];
         if (!w->in_use || w->request_id != h->request_id) continue;
-        if (!w->pending_acks) break;                 /* ya se completó (o falló): se ignora */
+        if (!w->pending_acks) break;                 /* ya se completo (o fallo): se ignora */
         if (h->status != DSM_OK) w->status = h->status;
         if (w->reply_buf && len) { w->reply_len = len < w->reply_cap ? len : w->reply_cap; memcpy(w->reply_buf, pl, w->reply_len); }
         if ((h->type == MSG_INVALIDATE_ACK || h->type == MSG_WRITEBACK_ACK) && w->pending_acks > 1) w->pending_acks--;
@@ -103,8 +133,8 @@ void waiter_fail_node(int node) {
     pthread_mutex_lock(&G.waiters_mx);
     for (int i = 0; i < MAX_WAITERS; i++) {
         waiter_t *w = &G.waiters[i];
-        /* pending_acks == 0: la respuesta ya llegó; no se sobrescribe con NODE_DOWN aunque el
-         * nodo salga justo después (p. ej. BARRIER_RELEASE seguido de NODE_LEAVE). */
+        /* pending_acks == 0: la respuesta ya llego; no se sobrescribe con NODE_DOWN aunque el
+         * nodo salga justo despues (p. ej. BARRIER_RELEASE seguido de NODE_LEAVE). */
         if (w->in_use && w->dst_node == node && w->pending_acks) { w->status = DSM_E_NODE_DOWN; w->pending_acks = 0; sem_post(&w->sem); }
     }
     pthread_mutex_unlock(&G.waiters_mx);
@@ -116,12 +146,17 @@ static svc_item_t queue[QCAP]; static int q_head, q_count;
 static pthread_mutex_t q_mx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t q_cv = PTHREAD_COND_INITIALIZER;
 
+/* Los mensajes que pueden tener que esperar a otro nodo no se atienden en el hilo de red: van a
+ * esta cola y los toma un hilo de servicio. Si el hilo de red se quedara esperando, no podria
+ * leer justamente la respuesta que espera y el nodo se trabaria. */
 static void enqueue(const msg_header_t *h, uint8_t *pl, int fd) {
     pthread_mutex_lock(&q_mx);
     if (q_count == QCAP) { LOG(LOG_ERROR, "cola de servicio llena, se descarta mensaje 0x%02x", h->type); free(pl); }
     else { queue[(q_head + q_count++) % QCAP] = (svc_item_t){ *h, pl, fd }; pthread_cond_signal(&q_cv); }
     pthread_mutex_unlock(&q_mx);
 }
+/* Hilo de servicio: saca mensajes de la cola y los atiende. Hay SERVICE_THREADS de estos, asi
+ * varias solicitudes sobre paginas distintas avanzan al mismo tiempo. */
 static void *svc_main(void *arg) {
     (void)arg;
     for (;;) {
@@ -151,6 +186,9 @@ void net_add_fd(int fd) {
     uint64_t v = 1; if (write(wake_fd, &v, sizeof v) < 0) { }
 }
 
+/* Reparte cada mensaje recibido. Los de hoja se atienden aqui mismo porque nunca esperan a otro
+ * nodo: solo cambian estado local y responden. Los bloqueantes van a la cola de servicio y las
+ * respuestas despiertan al waiter que las esperaba. */
 static void dispatch(int fd, msg_header_t *h, uint8_t *pl) {
     int own = 1;
     uint32_t len = h->payload_len;
@@ -161,14 +199,14 @@ static void dispatch(int fd, msg_header_t *h, uint8_t *pl) {
             pthread_mutex_lock(&G.nodes_mx); G.nodes[h->src_node].data_fd = fd; pthread_mutex_unlock(&G.nodes_mx);
         }
         break;
-    case MSG_HEARTBEAT: break; /* los latidos llegan por HB_PORT (heartbeat.c), no por esta conexión */
+    case MSG_HEARTBEAT: break; /* los latidos llegan por HB_PORT (heartbeat.c), no por esta conexion */
     case MSG_JOIN_REQUEST: case MSG_PAGE_REQUEST: case MSG_PAGES_REQUEST: case MSG_PAGE_WRITEBACK: case MSG_FREE_REQUEST: enqueue(h, pl, fd); own = 0; break;
     case MSG_JOIN_ACK: membership_on_join_ack(fd, h, pl, len); waiter_complete(h, pl, len); break;
     case MSG_NODE_JOINED: membership_on_node_joined(pl, len); break;
     case MSG_NODE_LEAVE: membership_on_leave(h->src_node); break;
     case MSG_ALLOC_REQUEST: alloc_on_request(h, pl, len); break;    /* hoja: reserva con alloc_mx, nunca espera */
     case MSG_ALLOC_REPLY: waiter_complete(h, pl, len); break;
-    case MSG_ALLOC_COMMIT: pager_on_alloc_commit(pl, len); break;   /* hoja: registra la asignación */
+    case MSG_ALLOC_COMMIT: pager_on_alloc_commit(pl, len); break;   /* hoja: registra la asignacion */
     case MSG_ALLOC_ABORT: alloc_on_abort(pl, len); break;
     case MSG_FREE_REPLY: waiter_complete(h, pl, len); break;
     case MSG_FREE_COMMIT: alloc_on_free_commit(pl, len); break;   /* hoja: solo quita la entrada */
@@ -188,6 +226,8 @@ static void dispatch(int fd, msg_header_t *h, uint8_t *pl) {
     if (own) free(pl);
 }
 
+/* Lee un mensaje completo. Si el encabezado no es valido se responde ERROR y se cierra la
+ * conexion, porque ya no hay forma de saber donde empieza el siguiente mensaje. */
 static int handle_readable(int fd) {
     msg_header_t h;
     if (recv_all(fd, &h, sizeof h) < 0) return -1;
@@ -205,6 +245,9 @@ static int handle_readable(int fd) {
     return 0;
 }
 
+/* Hilo de red (network listener): un solo poll sobre el socket de escucha, el eventfd que sirve
+ * para despertarlo cuando se agrega una conexion y todas las conexiones con otros nodos. El
+ * timeout de 200 ms es para revisar G.running y poder terminar. */
 static void *listener_main(void *arg) {
     (void)arg;
     while (G.running) {
@@ -234,6 +277,8 @@ static void *listener_main(void *arg) {
     return NULL;
 }
 
+/* connect con limite de tiempo: el socket se pone no bloqueante, se espera con poll y despues se
+ * vuelve a modo bloqueante. Sin esto, intentar contra una IP que no responde tardaria minutos. */
 int net_connect(uint32_t ipv4, uint16_t port, int timeout_ms) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return -1;
